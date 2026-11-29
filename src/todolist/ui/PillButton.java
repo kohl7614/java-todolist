@@ -1,0 +1,131 @@
+package todolist.ui;
+
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.GradientPaint;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseListener;
+import java.util.ArrayList;
+import java.util.List;
+
+import javax.swing.JComponent;
+
+/**
+ * 胶囊形按钮（纯手绘组件，不依赖任何第三方 UI 库）。
+ * <p>通过重写 paintComponent 自绘背景、文字和悬停/按下效果，
+ * 让按钮呈现现代扁平化设计风格；支持渐变主色与普通浅色两种样式。</p>
+ */
+public class PillButton extends JComponent {
+
+    private static final long serialVersionUID = 1L;
+
+    /** 按钮显示文本 */
+    private String text;
+    /** 是否为主按钮（渐变蓝底白字），否则为浅底深字 */
+    private final boolean primary;
+    /** 鼠标是否悬停在按钮上 */
+    private boolean hover = false;
+    /** 鼠标是否按下 */
+    private boolean pressed = false;
+    /** 点击监听者（自己维护，避免与 MouseListener 冲突） */
+    private final List<Runnable> actions = new ArrayList<Runnable>();
+
+    /** 构造主按钮（渐变蓝底白字）。 */
+    public PillButton(String text) {
+        this(text, true);
+    }
+
+    public PillButton(String text, boolean primary) {
+        this.text = text;
+        this.primary = primary;
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        setOpaque(false);
+        MouseAdapter ma = new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                hover = true;
+                repaint();
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                hover = false;
+                pressed = false;
+                repaint();
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                pressed = true;
+                repaint();
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                pressed = false;
+                if (contains(e.getPoint())) {
+                    fireActions();
+                }
+                repaint();
+            }
+        };
+        addMouseListener(ma);
+    }
+
+    /** 注册点击回调（可以使用 lambda）。 */
+    public void onClick(Runnable action) {
+        actions.add(action);
+    }
+
+    private void fireActions() {
+        for (Runnable r : actions) {
+            r.run();
+        }
+    }
+
+    public void setText(String text) {
+        this.text = text;
+        repaint();
+    }
+
+    @Override
+    public void addMouseListener(MouseListener l) {
+        super.addMouseListener(l);
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        int w = getWidth(), h = getHeight();
+        if (primary) {
+            // 主按钮：渐变蓝底；悬停加深、按下再加深
+            Color c1 = pressed ? Theme.PRIMARY_DARK : (hover ? new Color(0x5B87F8) : Theme.PRIMARY);
+            g2.setPaint(new GradientPaint(0, 0, c1, w, h, pressed ? c1 : Theme.PRIMARY_DARK));
+            g2.fillRoundRect(0, 0, w, h, h, h);
+            g2.setColor(Color.WHITE);
+        } else {
+            // 次按钮：浅灰底深字
+            g2.setColor(hover ? new Color(0xE3E8F5) : Theme.FIELD_BG);
+            g2.fillRoundRect(0, 0, w, h, h, h);
+            g2.setColor(Theme.TEXT_MAIN);
+        }
+
+        // 居中绘制文本
+        FontMetrics fm = g2.getFontMetrics(Theme.font(primary ? Font.BOLD : Font.PLAIN, 13));
+        int tx = (w - fm.stringWidth(text)) / 2;
+        int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
+        g2.setFont(Theme.font(primary ? Font.BOLD : Font.PLAIN, 13));
+        g2.drawString(text, tx, ty);
+        g2.dispose();
+    }
+}
