@@ -1,11 +1,12 @@
-# To-Do List 任务清单管理系统（EasyToDo v2.2）
+# To-Do List 任务清单管理系统（EasyToDo v2.3）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
 EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据只保存在自己的电脑里，
 每次操作都会发出带前后内容的事件，支持撤销/重做、回收站、自动迁移与自动备份。
 它在 v1 课程设计的基础上补全了可测试内核，并加入今日聚焦、四象限、趋势统计、
-深色主题、标签/子任务/重复任务、一句话中文录入与专注计时。
+深色主题、标签/子任务/重复任务、一句话中文录入与专注计时。v2.3 增加了离线任务管家
+Agent：把一句整理指令变成可确认的计划，再通过批量内核执行。
 
 ## 功能概览
 
@@ -16,7 +17,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 | 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
 | 可靠 | v2 JSON、v1 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
-| 智能 | 一句话规则解析（日期/时刻/优先级/标签/分类/耗时/重复）、今日优先评分、专注计时 |
+| 智能 | 一句话规则解析、离线任务管家 Agent（计划→确认→执行）、今日优先评分、专注计时 |
 | 体验 | 深色主题、快捷键、撤销删除提示条、系统托盘到期提醒、批量选择与一条撤销 |
 
 ## 快速开始
@@ -28,7 +29,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.2.0.jar
+java -jar target/easytodo-2.3.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
@@ -104,6 +105,24 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 - **失败保护**：任一目标校验失败（例如超标签上限、给重复任务清截止时间）时整批不变、
   选择保留并显示错误；成功后才清空选择并显示 5 秒撤销提示条。
 
+## 任务管家 Agent
+
+侧栏「任务管家 Agent」打开**离线规则 Agent**。它不联网、不调用大模型、不需要 API key：
+
+- **先计划再确认**：输入一句整理指令 → 「生成计划」只读分析 → 预览目标与任务标题 →
+  点「执行计划」才修改数据；
+- **可执行的例子**：
+  - `把逾期任务推迟到明天`（也可说 `把逾期任务改到明天下午3点`）
+  - `完成今天到期的任务` / `删除已完成的任务`
+  - `给 #论文 的任务加标签 #重要`
+  - `把 #论文 的任务设为高优先级`
+  - `今天先做什么？`（只读：用今日聚焦评分给出最多 3 项建议）
+- **对象**：`逾期`、`今天到期`、`待办/未完成`、`已完成`、`所有任务`、`#标签`、`@分类`
+  （也识别 `学习类` 等）；未写对象时默认未完成任务；
+- **结果**：执行复用 v2.2 的批量 API，只产生一条撤销记录；删除仍是移入回收站；
+  缺少时间/优先级/标签或没有匹配任务时，计划不可执行并给出原因；
+- **范围**：一次只做一种操作，固定规则即可解释；不是通用聊天 AI，也不会自动在后台执行。
+
 ## 数据安全
 
 数据格式为 `{"version":2,"tasks":[...]}`。
@@ -155,9 +174,11 @@ src/todolist/
 ├── storage/                   TaskRepository 接口、JsonTaskRepository v2、BackupService/BackupEntry、
 │                              InMemory、JsonUtil
 ├── smart/                     NaturalLanguageParser、ParsedInput、FocusTimer
+├── agent/                     TaskAgent（离线规则计划器/执行入口）
 ├── reminder/                  ReminderMonitor 与 ReminderNotifier 接口
 └── ui/                        Swing 外壳：MainFrame、TaskCardPanel、TaskEditorDialog、
-                               QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、DataCenterDialog、Theme 等
+                               QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、
+                               DataCenterDialog、AgentDialog、Theme 等
 
 test/java/                     JUnit 5 测试（Maven 的 testSourceDirectory）
 devtools/src/todolist/tools/   开发辅助：ClickCheck、ScreenshotTool、DemoRecorder（不进入正式 jar）
@@ -173,7 +194,7 @@ before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新
 
 ```bash
 mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.2.0.jar，Main-Class: todolist.Main
+mvn package              # 产出 target/easytodo-2.3.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -203,8 +224,11 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - [v2.1 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.1-recovery.md)
 - [v2.2 批量与标签设计](docs/superpowers/specs/2026-12-25-easytodo-v2.2-batch-tag-design.md)
 - [v2.2 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.2-batch-tag.md)
+- [v2.3 离线任务管家设计](docs/superpowers/specs/2026-12-25-easytodo-v2.3-agent-design.md)
+- [v2.3 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.3-agent.md)
 - [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
 - [标签筛选截图](docs/screenshots/11_标签筛选.png) · [批量操作截图](docs/screenshots/12_批量操作.png)
+- [任务管家 Agent 截图](docs/screenshots/13_任务管家.png)
 - `docs/screenshots/`：各视图运行截图
 - `docs/uml/uml_class_diagram.png`：v1 UML 类图（结构已扩展，类图仅作历史参考）
 
@@ -224,3 +248,5 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
   暂不提供命名的可保存筛选视图。
 - 批量改截止时间使用一句话解析（没有图形日历选择器），也不支持批量改标题、备注、
   子任务、分类或重复规则。
+- 离线任务管家 Agent 只覆盖 README 列出的有限中文句型，不是通用自然语言理解；
+  一次只能执行一种操作、一个选择器，不支持联网大模型/语音，也不在后台自动运行。
