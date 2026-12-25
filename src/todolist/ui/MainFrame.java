@@ -24,6 +24,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.prefs.Preferences;
 
 import javax.swing.AbstractAction;
@@ -46,8 +48,10 @@ import javax.swing.plaf.FontUIResource;
 import todolist.exception.TaskValidationException;
 import todolist.filter.KeywordFilter;
 import todolist.filter.StatusFilter;
+import todolist.filter.TagFilter;
 import todolist.filter.TaskFilter;
 import todolist.filter.TodayFilter;
+import todolist.model.Priority;
 import todolist.model.Task;
 import todolist.reminder.Reminder;
 import todolist.reminder.ReminderMonitor;
@@ -88,6 +92,15 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     private JPanel undoBanner;
     private javax.swing.Timer undoBannerTimer;
     private javax.swing.Timer reminderTimer;
+    private JPanel tagBar;
+    private JPanel tagChipPanel;
+    private String selectedTag;
+    private JPanel batchBar;
+    private JLabel batchCountLabel;
+    private PillButton batchModeButton;
+    private PillButton batchSelectAllButton;
+    private final List<PillButton> batchActionButtons = new ArrayList<PillButton>();
+    private boolean listViewShowing;
 
     private NavButton navAll;
     private NavButton navTodo;
@@ -123,6 +136,8 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         installShortcuts();
         startReminderTimer();
         showAllTasks();
+        refreshTagChips();
+        updateBatchUi();
         updateUndoRedoButtons();
     }
 
@@ -288,7 +303,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.1");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.2");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -332,13 +347,22 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         JPanel main = new JPanel(new BorderLayout());
         main.setBackground(Theme.BG);
 
-        JPanel top = new JPanel(new BorderLayout());
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
         top.setBackground(Theme.CARD);
-        top.add(buildToolbar(), BorderLayout.NORTH);
-        top.add(buildQuickBar(), BorderLayout.SOUTH);
+        top.add(buildToolbar());
+        top.add(buildQuickBar());
+        top.add(buildTagBar());
+        top.add(buildBatchBar());
         main.add(top, BorderLayout.NORTH);
 
         taskListPanel = new TaskListPanel(this, service);
+        taskListPanel.setSelectionChangedListener(new Runnable() {
+            @Override
+            public void run() {
+                updateBatchUi();
+            }
+        });
         statsPanel = new StatsPanel(service);
         quadrantPanel = new QuadrantPanel(this, service);
         trashPanel = new TrashPanel(this, service);
@@ -417,6 +441,17 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         });
         rightTools.add(focusButton);
 
+        batchModeButton = new PillButton("☑ 批量", false);
+        batchModeButton.setPreferredSize(new Dimension(88, 34));
+        batchModeButton.setToolTipText("进入批量模式：一次完成、删除或修改多条任务");
+        batchModeButton.onClick(new Runnable() {
+            @Override
+            public void run() {
+                toggleBatchMode();
+            }
+        });
+        rightTools.add(batchModeButton);
+
         PillButton addButton = new PillButton("＋ 新建任务", true);
         addButton.setPreferredSize(new Dimension(116, 34));
         addButton.onClick(new Runnable() {
@@ -456,6 +491,107 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         });
         quickBar.add(quickButton, BorderLayout.EAST);
         return quickBar;
+    }
+
+    private JPanel buildTagBar() {
+        tagBar = new JPanel(new BorderLayout(8, 0));
+        tagBar.setBackground(Theme.CARD);
+        tagBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE),
+                BorderFactory.createEmptyBorder(5, 20, 5, 20)));
+        JLabel label = new JLabel("标签筛选");
+        label.setFont(Theme.font(Font.PLAIN, 12));
+        label.setForeground(Theme.TEXT_SUB);
+        tagBar.add(label, BorderLayout.WEST);
+
+        tagChipPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        tagChipPanel.setOpaque(false);
+        JScrollPane scroll = new JScrollPane(tagChipPanel);
+        scroll.setBorder(null);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        scroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(0, 34));
+        scroll.getHorizontalScrollBar().setUnitIncrement(16);
+        tagBar.add(scroll, BorderLayout.CENTER);
+        tagBar.setVisible(false);
+        return tagBar;
+    }
+
+    private JPanel buildBatchBar() {
+        batchBar = new JPanel(new BorderLayout(8, 0));
+        batchBar.setBackground(Theme.tint(Theme.PRIMARY));
+        batchBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE),
+                BorderFactory.createEmptyBorder(7, 20, 7, 20)));
+        batchCountLabel = new JLabel("已选 0 / 可见 0 项");
+        batchCountLabel.setFont(Theme.font(Font.BOLD, 13));
+        batchCountLabel.setForeground(Theme.PRIMARY_DARK);
+        batchBar.add(batchCountLabel, BorderLayout.WEST);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        actions.setOpaque(false);
+        batchSelectAllButton = batchButton("全选可见", 82, new Runnable() {
+            @Override
+            public void run() {
+                toggleSelectAllVisible();
+            }
+        });
+        actions.add(batchSelectAllButton);
+        addBatchAction(actions, "完成", 58, new Runnable() {
+            @Override
+            public void run() {
+                batchCompleteSelected();
+            }
+        });
+        addBatchAction(actions, "删除", 58, new Runnable() {
+            @Override
+            public void run() {
+                batchDeleteSelected();
+            }
+        });
+        addBatchAction(actions, "优先级", 68, new Runnable() {
+            @Override
+            public void run() {
+                batchSetPrioritySelected();
+            }
+        });
+        addBatchAction(actions, "截止时间", 80, new Runnable() {
+            @Override
+            public void run() {
+                batchSetDueSelected();
+            }
+        });
+        addBatchAction(actions, "加标签", 66, new Runnable() {
+            @Override
+            public void run() {
+                batchAddTagSelected();
+            }
+        });
+        PillButton exit = batchButton("退出批量", 78, new Runnable() {
+            @Override
+            public void run() {
+                setBatchMode(false);
+            }
+        });
+        actions.add(exit);
+        batchBar.add(actions, BorderLayout.CENTER);
+        batchBar.setVisible(false);
+        return batchBar;
+    }
+
+    private PillButton batchButton(String text, int width, Runnable action) {
+        PillButton button = new PillButton(text, false);
+        button.setPreferredSize(new Dimension(width, 30));
+        button.onClick(action);
+        return button;
+    }
+
+    private void addBatchAction(JPanel actions, String text, int width, Runnable action) {
+        PillButton button = batchButton(text, width, action);
+        batchActionButtons.add(button);
+        actions.add(button);
     }
 
     private JPanel buildUndoBanner() {
@@ -521,16 +657,27 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         selectOnly(nav);
         viewTitle.setText(title);
         taskListPanel.setSortComparator(sortComparator);
-        taskListPanel.applyFilter(filter, emptyHint);
+        listViewShowing = true;
+        batchModeButton.setVisible(true);
+        applyFilters();
         contentCards.show(contentView, "list");
+        updateTagBarVisibility();
         setStatusText();
     }
 
     private void showAux(NavButton nav, String title, String card) {
+        if (taskListPanel.isSelectionMode()) {
+            setBatchMode(false);
+        } else if (batchBar != null) {
+            batchBar.setVisible(false);
+        }
         currentBaseFilter = null;
         activeNav = nav;
         selectOnly(nav);
         viewTitle.setText(title);
+        listViewShowing = false;
+        batchModeButton.setVisible(false);
+        updateTagBarVisibility();
         contentCards.show(contentView, card);
         setStatusText();
     }
@@ -549,22 +696,286 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     }
 
     private void applySearchFilter() {
+        applyFilters();
+    }
+
+    /** 当前导航筛选 ∧ 标签筛选 ∧ 搜索关键词。 */
+    private void applyFilters() {
         if (taskListPanel == null) {
             return;
         }
         String keyword = searchField == null ? "" : searchField.getTextTrimmed();
         TaskFilter filter = currentBaseFilter;
+        if (selectedTag != null) {
+            TaskFilter tagFilter = new TagFilter(selectedTag);
+            filter = filter == null ? tagFilter : filter.and(tagFilter);
+        }
         if (!keyword.isEmpty()) {
             TaskFilter keywordFilter = new KeywordFilter(keyword);
             filter = filter == null ? keywordFilter : filter.and(keywordFilter);
         }
-        taskListPanel.applyFilter(filter,
-                keyword.isEmpty() ? currentEmptyHint : "没有找到匹配的任务");
+        String hint;
+        if (!keyword.isEmpty()) {
+            hint = "没有找到匹配的任务";
+        } else if (selectedTag != null) {
+            hint = "没有带 #" + selectedTag + " 标签的任务";
+        } else {
+            hint = currentEmptyHint;
+        }
+        taskListPanel.applyFilter(filter, hint);
+    }
+
+    /** 从非删除任务中汇总标签，重建可点击的胶囊按钮。 */
+    private void refreshTagChips() {
+        if (tagChipPanel == null) {
+            return;
+        }
+        Set<String> tags = new TreeSet<String>();
+        for (Task task : service.getAllTasks()) {
+            tags.addAll(task.getTags());
+        }
+        boolean cleared = selectedTag != null && !tags.contains(selectedTag);
+        if (cleared) {
+            selectedTag = null;
+        }
+        tagChipPanel.removeAll();
+        if (!tags.isEmpty()) {
+            addTagChip("全部标签", null);
+            for (String tag : tags) {
+                addTagChip("#" + tag, tag);
+            }
+        }
+        updateTagBarVisibility();
+        tagChipPanel.revalidate();
+        tagChipPanel.repaint();
+        if (cleared) {
+            applyFilters();
+        }
+    }
+
+    private void addTagChip(String label, final String tagValue) {
+        final boolean active = tagValue == null
+                ? selectedTag == null : tagValue.equals(selectedTag);
+        PillButton chip = new PillButton(label, active);
+        int width = Math.max(56, getFontMetrics(Theme.font(Font.PLAIN, 13))
+                .stringWidth(label) + 26);
+        chip.setPreferredSize(new Dimension(width, 26));
+        chip.onClick(new Runnable() {
+            @Override
+            public void run() {
+                if (tagValue == null) {
+                    selectedTag = null;
+                } else if (tagValue.equals(selectedTag)) {
+                    selectedTag = null;
+                } else {
+                    selectedTag = tagValue;
+                }
+                refreshTagChips();
+                applyFilters();
+            }
+        });
+        tagChipPanel.add(chip);
+    }
+
+    private void updateTagBarVisibility() {
+        if (tagBar != null) {
+            tagBar.setVisible(listViewShowing && tagChipPanel != null
+                    && tagChipPanel.getComponentCount() > 0);
+            tagBar.revalidate();
+            tagBar.repaint();
+        }
     }
 
     private void clearSearch() {
         if (searchField != null) {
             searchField.clear();
+        }
+    }
+
+    private void toggleBatchMode() {
+        setBatchMode(!taskListPanel.isSelectionMode());
+    }
+
+    private void setBatchMode(boolean enabled) {
+        if (taskListPanel == null) {
+            return;
+        }
+        if (taskListPanel.isSelectionMode() != enabled) {
+            taskListPanel.setSelectionMode(enabled);
+        }
+        if (batchBar != null) {
+            batchBar.setVisible(enabled);
+        }
+        updateBatchUi();
+    }
+
+    private void updateBatchUi() {
+        if (taskListPanel == null || batchCountLabel == null
+                || batchSelectAllButton == null || batchModeButton == null) {
+            return;
+        }
+        int selected = taskListPanel.getSelectedCount();
+        int visible = taskListPanel.getVisibleCount();
+        batchCountLabel.setText("已选 " + selected + " / 可见 " + visible + " 项");
+        for (PillButton button : batchActionButtons) {
+            button.setEnabled(selected > 0);
+        }
+        batchSelectAllButton.setText(taskListPanel.areAllVisibleSelected()
+                ? "取消全选" : "全选可见");
+        batchSelectAllButton.setEnabled(visible > 0);
+        batchModeButton.setText(taskListPanel.isSelectionMode()
+                ? "✕ 退出批量" : "☑ 批量");
+    }
+
+    private void toggleSelectAllVisible() {
+        if (taskListPanel.areAllVisibleSelected()) {
+            taskListPanel.clearSelection();
+        } else {
+            taskListPanel.selectAllVisible();
+        }
+    }
+
+    private void batchCompleteSelected() {
+        List<Integer> ids = taskListPanel.getSelectedTaskIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+        try {
+            int changed = service.completeTasks(ids);
+            finishBatch(changed, "已批量完成 " + changed + " 项",
+                    "所选项中没有未完成任务。");
+        } catch (TaskValidationException e) {
+            showBusinessError(e);
+        }
+    }
+
+    private void batchDeleteSelected() {
+        List<Integer> ids = taskListPanel.getSelectedTaskIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+        int answer = JOptionPane.showConfirmDialog(this,
+                "将所选的 " + ids.size() + " 项移入回收站？\n"
+                        + "可在回收站恢复，或立即撤销。",
+                "批量删除", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            int changed = service.deleteTasks(ids);
+            finishBatch(changed, "已批量移入回收站 " + changed + " 项",
+                    "所选项已经不在任务列表中。");
+        } catch (TaskValidationException e) {
+            showBusinessError(e);
+        }
+    }
+
+    private void batchSetPrioritySelected() {
+        List<Integer> ids = taskListPanel.getSelectedTaskIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+        String[] priorities = {"高优先级", "中优先级", "低优先级"};
+        Object chosen = JOptionPane.showInputDialog(this,
+                "为所选的 " + ids.size() + " 项选择优先级：", "批量设置优先级",
+                JOptionPane.QUESTION_MESSAGE, null, priorities, "中优先级");
+        if (chosen == null) {
+            return;
+        }
+        Priority priority = "高优先级".equals(chosen) ? Priority.HIGH
+                : ("低优先级".equals(chosen) ? Priority.LOW : Priority.MEDIUM);
+        try {
+            int changed = service.setPriorityForTasks(ids, priority);
+            finishBatch(changed, "已批量设置优先级 " + changed + " 项",
+                    "所选任务已经是这个优先级。");
+        } catch (TaskValidationException e) {
+            showBusinessError(e);
+        }
+    }
+
+    private void batchSetDueSelected() {
+        List<Integer> ids = taskListPanel.getSelectedTaskIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+        String input = (String) JOptionPane.showInputDialog(this,
+                "输入新的截止时间（一句话），例如：明天下午3点、12月31日 18:00。\n"
+                        + "留空表示清除截止时间。",
+                "批量设置截止时间", JOptionPane.QUESTION_MESSAGE);
+        if (input == null) {
+            return;
+        }
+        String text = input.trim();
+        LocalDateTime dueAt = null;
+        if (!text.isEmpty()) {
+            ParsedInput parsed = quickParser.parse(text);
+            dueAt = parsed.toTaskDetails().getDueAt();
+            if (dueAt == null) {
+                JOptionPane.showMessageDialog(this,
+                        "没有从输入中识别到具体日期或时间。\n"
+                                + "可以试试：明天下午3点、周五 18:00、12月31日 18:00。",
+                        "无法识别时间", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+        } else {
+            int answer = JOptionPane.showConfirmDialog(this,
+                    "确定清除所选任务的截止时间吗？\n"
+                            + "带重复规则的任务不能被清除；若选中包含这类任务，整批不会修改。",
+                    "清除截止时间", JOptionPane.YES_NO_OPTION,
+                    JOptionPane.WARNING_MESSAGE);
+            if (answer != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        try {
+            int changed = service.setDueAtForTasks(ids, dueAt);
+            finishBatch(changed,
+                    dueAt == null ? "已批量清除截止时间 " + changed + " 项"
+                            : "已批量设置截止时间 " + changed + " 项",
+                    "所选任务已经是这个截止时间。");
+        } catch (TaskValidationException e) {
+            showBusinessError(e);
+        }
+    }
+
+    private void batchAddTagSelected() {
+        List<Integer> ids = taskListPanel.getSelectedTaskIds();
+        if (ids.isEmpty()) {
+            return;
+        }
+        String input = (String) JOptionPane.showInputDialog(this,
+                "为所选的 " + ids.size() + " 项添加标签：\n"
+                        + "可以直接输入名称，也可以带 #。",
+                "批量添加标签", JOptionPane.QUESTION_MESSAGE);
+        if (input == null) {
+            return;
+        }
+        if (input.trim().isEmpty()) {
+            JOptionPane.showMessageDialog(this, "标签不能为空。", "批量操作",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            int changed = service.addTagToTasks(ids, input);
+            finishBatch(changed, "已批量添加标签 " + changed + " 项",
+                    "所选任务已经带有这个标签。");
+        } catch (TaskValidationException e) {
+            showBusinessError(e);
+        }
+    }
+
+    private void finishBatch(int changed, String successMessage, String noChangeMessage) {
+        if (changed > 0) {
+            taskListPanel.clearSelection();
+            if (undoBannerLabel != null) {
+                undoBannerLabel.setText(successMessage + " · 5 秒内可撤销");
+                undoBanner.setVisible(true);
+                undoBannerTimer.restart();
+                revalidate();
+            }
+        } else {
+            JOptionPane.showMessageDialog(this, noChangeMessage, "批量操作",
+                    JOptionPane.INFORMATION_MESSAGE);
         }
     }
 
@@ -615,6 +1026,8 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     public void onTasksChanged(TaskChangeSet changes) {
         updateUndoRedoButtons();
         setStatusText();
+        refreshTagChips();
+        updateBatchUi();
         if (changes.getOrigin() == TaskChangeSet.Origin.USER
                 && changes.getChanges().size() == 1
                 && changes.getChanges().get(0).isSoftDeleted()) {
@@ -838,7 +1251,22 @@ public class MainFrame extends JFrame implements TaskChangeListener {
 
     public void resetSearchForScreenshot() {
         clearSearch();
-        taskListPanel.applyFilter(currentBaseFilter, currentEmptyHint);
+        applyFilters();
+    }
+
+    public void filterByTagForScreenshot(String tag) {
+        selectedTag = tag == null ? null : tag.toLowerCase(java.util.Locale.ROOT);
+        refreshTagChips();
+        applyFilters();
+    }
+
+    public void enterBatchModeForScreenshot() {
+        setBatchMode(true);
+        taskListPanel.selectAllVisible();
+    }
+
+    public void exitBatchModeForScreenshot() {
+        setBatchMode(false);
     }
 
     // ==================== 自绘导航按钮 ====================

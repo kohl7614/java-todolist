@@ -48,6 +48,9 @@ public class TaskCardPanel extends JComponent {
     /** 当前鼠标悬停在哪个操作按钮上 */
     private boolean hoverEdit = false;
     private boolean hoverDel = false;
+    /** 批量选择模式：左侧勾选框改为方形选择框，不触发完成。 */
+    private boolean selectionMode = false;
+    private boolean selected = false;
     /** 按下勾选框后的预览状态：先闪现「切换后的效果」给用户即时反馈 */
     private boolean checkPreview = false;
 
@@ -66,6 +69,10 @@ public class TaskCardPanel extends JComponent {
 
         /** 点击了「删除」 */
         void onDelete(Task task);
+
+        /** 批量模式下点击选择框；默认无操作，其他列表视图不受影响。 */
+        default void onSelect(Task task) {
+        }
     }
 
     public TaskCardPanel(Task task, Callback callback) {
@@ -105,7 +112,14 @@ public class TaskCardPanel extends JComponent {
             /** 按下勾选框的瞬间立即闪现勾选效果（无需等到松开），反馈更跟手 */
             @Override
             public void mousePressed(MouseEvent e) {
-                if (checkHit.contains(e.getPoint()) && !checkFlashTimer.isRunning()) {
+                if (checkHit.contains(e.getPoint())) {
+                    if (selectionMode) {
+                        callback.onSelect(task);
+                        return;
+                    }
+                    if (checkFlashTimer.isRunning()) {
+                        return;
+                    }
                     checkPreview = true;        // 预览切换后的效果
                     repaint();
                     checkFlashTimer.restart();  // 稍后真正执行切换
@@ -114,6 +128,9 @@ public class TaskCardPanel extends JComponent {
 
             @Override
             public void mouseClicked(MouseEvent e) {
+                if (selectionMode) {
+                    return;
+                }
                 if (hoverEdit) {
                     callback.onEdit(task);      // 点「编辑」按钮
                 } else if (hoverDel) {
@@ -127,6 +144,15 @@ public class TaskCardPanel extends JComponent {
         addMouseMotionListener(new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
+                if (selectionMode) {
+                    if (hoverEdit || hoverDel) {
+                        hoverEdit = false;
+                        hoverDel = false;
+                        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                        repaint();
+                    }
+                    return;
+                }
                 boolean overEdit = editRect.contains(e.getPoint());
                 boolean overDel = delRect.contains(e.getPoint());
                 if (overEdit != hoverEdit || overDel != hoverDel) {
@@ -144,6 +170,26 @@ public class TaskCardPanel extends JComponent {
     /** 列表按 id 复用时可见当前快照是否已经过期。 */
     public Task getTask() {
         return task;
+    }
+
+    /** 由列表根据当前模式/选择集合下发状态；模式切换会取消未完成的完成闪现。 */
+    public void configureSelection(boolean mode, boolean isSelected) {
+        if (selectionMode != mode) {
+            checkFlashTimer.stop();
+            checkPreview = false;
+            hoverEdit = false;
+            hoverDel = false;
+        }
+        selectionMode = mode;
+        selected = isSelected;
+        if (mode) {
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        }
+        repaint();
+    }
+
+    public boolean isSelected() {
+        return selected;
     }
 
     /** 悬浮提示：完整标题 + 备注 + 创建时间。 */
@@ -277,6 +323,10 @@ public class TaskCardPanel extends JComponent {
     /** 绘制圆形勾选框：未完成为空心圆，完成为实心蓝圆+白色对勾。 */
     private void paintCheckbox(Graphics2D g2) {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        if (selectionMode) {
+            paintSelectionBox(g2);
+            return;
+        }
         int cx = checkRect.x + checkRect.width / 2;
         int cy = checkRect.y + checkRect.height / 2;
         int r = checkRect.width / 2;
@@ -297,9 +347,29 @@ public class TaskCardPanel extends JComponent {
         }
     }
 
+    /** 批量模式下的方形选择框：选中为蓝底白勾，未选为空心方框。 */
+    private void paintSelectionBox(Graphics2D g2) {
+        int x = checkRect.x + 2;
+        int y = checkRect.y + 2;
+        int size = checkRect.width - 4;
+        if (selected) {
+            g2.setColor(Theme.PRIMARY);
+            g2.fillRoundRect(x, y, size, size, 7, 7);
+            g2.setColor(Color.WHITE);
+            g2.setStroke(new java.awt.BasicStroke(2.4f, java.awt.BasicStroke.CAP_ROUND,
+                    java.awt.BasicStroke.JOIN_ROUND));
+            g2.drawLine(x + 6, y + size / 2, x + 10, y + size / 2 + 4);
+            g2.drawLine(x + 10, y + size / 2 + 4, x + size - 6, y + 6);
+        } else {
+            g2.setStroke(new java.awt.BasicStroke(2f));
+            g2.setColor(hover ? Theme.PRIMARY : Theme.TEXT_DONE);
+            g2.drawRoundRect(x, y, size, size, 7, 7);
+        }
+    }
+
     /** 绘制右上角的「编辑 / 删除」文字按钮（仅悬停时显示）。 */
     private void paintActions(Graphics2D g2, int w, int h) {
-        if (!hover) {
+        if (!hover || selectionMode) {
             return;
         }
         Font f = Theme.font(Font.PLAIN, 13);
