@@ -94,7 +94,7 @@ public final class LlmCommandClient {
         return message;
     }
 
-    private static String extractContent(String raw) throws LlmException {
+    static String extractContent(String raw) throws LlmException {
         if (raw == null) {
             throw new LlmException("联网服务返回为空。");
         }

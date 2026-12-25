@@ -25,6 +25,8 @@ import todolist.model.Recurrence;
 import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.model.FocusSession;
+import todolist.agent.LlmSettings;
+import todolist.agent.TaskBreakdown;
 import todolist.service.TaskService;
 import todolist.storage.BackupService;
 import todolist.storage.FocusHistoryStore;
@@ -36,6 +38,7 @@ import todolist.ui.MainFrame;
 import todolist.ui.FocusDialog;
 import todolist.ui.StatsPanel;
 import todolist.ui.TaskEditorDialog;
+import todolist.ui.TaskPlannerDialog;
 import todolist.ui.WeeklyReviewDialog;
 
 /**
@@ -280,6 +283,28 @@ public class ScreenshotTool {
         });
         Thread.sleep(150);
 
+        final TaskPlannerDialog[] plannerBox = new TaskPlannerDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                plannerBox[0] = new TaskPlannerDialog(frame, service,
+                        new LlmSettings(true, "https://example.invalid/v1/chat/completions",
+                                "deepseek-reasoner", "demo-key"));
+                plannerBox[0].setModal(false);
+                plannerBox[0].showBreakdownForScreenshot(sampleBreakdown());
+                plannerBox[0].setVisible(true);
+            }
+        });
+        Thread.sleep(500);
+        capture(plannerBox[0], outDir + "/16_任务规划.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                plannerBox[0].dispose();
+            }
+        });
+        Thread.sleep(150);
+
         edt(new Runnable() {
             @Override
             public void run() {
@@ -402,6 +427,27 @@ public class ScreenshotTool {
             }
         }
         file.delete();
+    }
+
+    /** 构造一份用于 16_任务规划 截图的演示拆解（不经网络）。 */
+    private static TaskBreakdown sampleBreakdown() {
+        LocalDate day1 = LocalDate.now().plusDays(1);
+        LocalDate day2 = LocalDate.now().plusDays(2);
+        List<TaskBreakdown.Step> steps = new ArrayList<TaskBreakdown.Step>();
+        steps.add(new TaskBreakdown.Step("确认评分要求并列出提纲",
+                "核对报告格式、页数与评分标准，写出章节级提纲", 45,
+                day1.atTime(9, 45), Priority.HIGH, "学习"));
+        steps.add(new TaskBreakdown.Step("撰写系统设计与核心代码说明",
+                "整理架构、关键类和 v2.6 增量功能，配 2–3 张图", 90,
+                day1.atTime(11, 30), Priority.HIGH, "学习"));
+        steps.add(new TaskBreakdown.Step("补全测试证据与运行截图",
+                "跑 mvn clean verify，选择 6–8 张关键截图并写图注", 60,
+                day2.atTime(20, 0), Priority.MEDIUM, "学习"));
+        steps.add(new TaskBreakdown.Step("通读检查并提交报告",
+                "检查目录、页码、引用和姓名学号，导出最终文件", 30,
+                day2.atTime(21, 0), Priority.MEDIUM, "学习"));
+        return new TaskBreakdown("两周内完成 Java 课程设计报告",
+                "先确认要求与提纲，分两次完成主体，最后检查提交。", steps);
     }
 
     /** 构造一组覆盖各种状态的样例任务。 */

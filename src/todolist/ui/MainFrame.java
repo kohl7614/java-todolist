@@ -212,7 +212,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         navTodo = new NavButton("待办事项", Icon.CIRCLE);
         navDone = new NavButton("已完成", Icon.CHECK);
         navToday = new NavButton("今日聚焦", Icon.TODAY);
-        NavButton agentNav = new NavButton("任务管家 Agent", Icon.SPARK);
+        NavButton agentNav = new NavButton("任务规划 Agent", Icon.SPARK);
         navQuadrants = new NavButton("四象限", Icon.GRID);
         navStats = new NavButton("统计分析", Icon.BARS);
         NavButton reviewNav = new NavButton("周复盘", Icon.WEEKLY);
@@ -252,7 +252,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         addNavAction(agentNav, new Runnable() {
             @Override
             public void run() {
-                new AgentDialog(MainFrame.this, service).setVisible(true);
+                new TaskPlannerDialog(MainFrame.this, service).setVisible(true);
             }
         });
         addNavAction(navQuadrants, new Runnable() {
@@ -341,7 +341,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.5");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.6");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
