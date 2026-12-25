@@ -10,4 +10,4 @@ if ! mvn -q package; then
 fi
 
 echo "==> 构建成功，正在启动程序..."
-java -jar target/easytodo-2.6.0.jar
+java -jar target/easytodo-2.7.0.jar
