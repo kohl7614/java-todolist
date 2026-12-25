@@ -6,158 +6,163 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
-import java.awt.GridBagConstraints;
-import java.awt.GridBagLayout;
-import java.awt.Insets;
-import java.awt.RenderingHints;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 
 import todolist.exception.TaskException;
 import todolist.model.Priority;
+import todolist.model.Recurrence;
+import todolist.model.Subtask;
 import todolist.model.Task;
+import todolist.model.TaskDetails;
 import todolist.service.TaskService;
 
 /**
- * 任务编辑对话框：同时承担「新建任务」和「编辑已有任务」两种功能。
- * <p>表单包含：标题、备注、优先级（下拉框）、分类（下拉框）、
- * 截止日期（复选框启用 + 年/月/日三个下拉框）。
- * 保存时把表单数据交给 TaskService，若抛出业务异常
- * （如标题为空）则弹窗提示，不关闭对话框，让用户继续修改。</p>
+ * 新建/编辑任务对话框，覆盖 v2 全部可编辑内容：截止时刻、标签、
+ * 重复规则、预计耗时与子任务（每行一个，[x] 表示已完成）。
  */
 public class TaskEditorDialog extends JDialog {
 
     private static final long serialVersionUID = 1L;
+    private static final String[] CATEGORIES = {"工作", "学习", "生活", "其他"};
+    private static final Pattern TIME_PATTERN = Pattern.compile("^(\\d{1,2}):(\\d{2})$");
+    private static final DateTimeFormatter SHORT_TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final TaskService service;
-    /** 正在编辑的任务；null 表示新建模式 */
     private final Task editing;
 
     private final JTextField titleField = new JTextField();
-    private final JTextArea noteArea = new JTextArea(3, 20);
+    private final JTextArea noteArea = new JTextArea(2, 20);
     private final JComboBox<Priority> priorityCombo = new JComboBox<Priority>(Priority.values());
-    private final JComboBox<String> categoryCombo;
+    private final JComboBox<String> categoryCombo = new JComboBox<String>(CATEGORIES);
     private final JCheckBox dueCheck = new JCheckBox("设定截止日期");
     private final JComboBox<Integer> yearCombo = new JComboBox<Integer>();
     private final JComboBox<Integer> monthCombo = new JComboBox<Integer>();
     private final JComboBox<Integer> dayCombo = new JComboBox<Integer>();
+    private final JTextField dueTimeField = new JTextField("23:59", 5);
+    private final JTextField tagsField = new JTextField();
+    private final JComboBox<Recurrence> recurrenceCombo =
+            new JComboBox<Recurrence>(Recurrence.values());
+    private final JTextField estimateField = new JTextField();
+    private final JTextArea subtaskArea = new JTextArea(4, 20);
 
     public TaskEditorDialog(java.awt.Window owner, TaskService service, Task editing) {
         super(owner, editing == null ? "新建任务" : "编辑任务", ModalityType.APPLICATION_MODAL);
         this.service = service;
         this.editing = editing;
 
-        String[] categories = {"工作", "学习", "生活", "其他"};
-        categoryCombo = new JComboBox<String>(categories);
-
-        setSize(460, 470);
+        setSize(590, 650);
         setLocationRelativeTo(owner);
         setResizable(false);
-        getContentPane().setBackground(Color.WHITE);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        getContentPane().setBackground(Theme.CARD);
         getContentPane().setLayout(new BorderLayout());
+        getContentPane().add(buildHeader(), BorderLayout.NORTH);
+        getContentPane().add(buildForm(), BorderLayout.CENTER);
+        getContentPane().add(buildButtons(), BorderLayout.SOUTH);
+        populateForm();
+        getRootPane().setDefaultButton(null);
+    }
 
-        // ---------- 标题栏 ----------
+    private JLabel buildHeader() {
         JLabel header = new JLabel(editing == null ? "✚ 新建任务" : "✎ 编辑任务");
         header.setFont(Theme.font(Font.BOLD, 18));
         header.setForeground(Theme.TEXT_MAIN);
-        header.setBorder(BorderFactory.createEmptyBorder(18, 24, 6, 24));
-        getContentPane().add(header, BorderLayout.NORTH);
+        header.setBorder(BorderFactory.createEmptyBorder(16, 24, 6, 24));
+        return header;
+    }
 
-        // ---------- 表单区 ----------
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setBackground(Color.WHITE);
-        form.setBorder(BorderFactory.createEmptyBorder(8, 24, 8, 24));
-        GridBagConstraints gc = new GridBagConstraints();
-        gc.gridx = 0; gc.gridy = 0;
-        gc.anchor = GridBagConstraints.WEST;
-        gc.insets = new Insets(8, 0, 6, 0);
+    private JPanel buildForm() {
+        JPanel form = new JPanel();
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.setBackground(Theme.CARD);
+        form.setBorder(BorderFactory.createEmptyBorder(6, 24, 6, 24));
 
-        form.add(label("标题 *"), gc);
-        gc.gridy++;
-        gc.weightx = 1.0;
-        gc.fill = GridBagConstraints.HORIZONTAL;
-        titleField.setFont(Theme.font(Font.PLAIN, 14));
-        titleField.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.LINE, 1, true),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
-        form.add(titleField, gc);
+        addField(form, "标题 *", styleField(titleField, 34));
+        addField(form, "备注", scrollFor(noteArea, 62));
+        addField(form, "子任务（每行一项，已完成以 [x] 开头）", scrollFor(subtaskArea, 88));
 
-        gc.gridy++;
-        gc.insets = new Insets(14, 0, 6, 0);
-        form.add(label("备注"), gc);
-        gc.gridy++;
-        gc.insets = new Insets(0, 0, 6, 0);
-        noteArea.setFont(Theme.font(Font.PLAIN, 13));
-        noteArea.setLineWrap(true);
-        noteArea.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.LINE, 1, true),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)));
-        form.add(noteArea, gc);
-        gc.gridy++;
-        gc.insets = new Insets(14, 0, 6, 0);
-        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        row1.setBackground(Color.WHITE);
-        row1.add(label("优先级"));
-        priorityCombo.setFont(Theme.font(Font.PLAIN, 13));
+        JPanel detailsRow = row();
+        detailsRow.add(label("优先级"));
+        styleCombo(priorityCombo);
         priorityCombo.setRenderer(new PriorityRenderer());
-        row1.add(priorityCombo);
-        row1.add(javax.swing.Box.createHorizontalStrut(18));
-        row1.add(label("分类"));
-        categoryCombo.setFont(Theme.font(Font.PLAIN, 13));
-        row1.add(categoryCombo);
-        form.add(row1, gc);
+        detailsRow.add(priorityCombo);
+        detailsRow.add(Box.createHorizontalStrut(16));
+        detailsRow.add(label("分类"));
+        styleCombo(categoryCombo);
+        detailsRow.add(categoryCombo);
+        addFullRow(form, detailsRow);
 
-        gc.gridy++;
-        gc.insets = new Insets(14, 0, 6, 0);
+        JPanel dueRow = row();
         dueCheck.setFont(Theme.font(Font.PLAIN, 13));
         dueCheck.setOpaque(false);
-        form.add(dueCheck, gc);
+        dueCheck.setForeground(Theme.TEXT_MAIN);
+        dueRow.add(dueCheck);
+        busyCombo(yearCombo);
+        busyCombo(monthCombo);
+        busyCombo(dayCombo);
+        dueRow.add(yearCombo);
+        dueRow.add(monthCombo);
+        dueRow.add(dayCombo);
+        dueRow.add(label("时间"));
+        styleField(dueTimeField, 28);
+        dueTimeField.setPreferredSize(new Dimension(60, 28));
+        dueRow.add(dueTimeField);
+        dueRow.add(label("HH:mm"));
+        addFullRow(form, dueRow);
 
-        gc.gridy++;
-        gc.insets = new Insets(0, 0, 6, 0);
-        JPanel dateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        dateRow.setBackground(Color.WHITE);
-        buildDateCombos();
-        for (javax.swing.JComboBox<?> c : new javax.swing.JComboBox<?>[] {yearCombo, monthCombo, dayCombo}) {
-            c.setFont(Theme.font(Font.PLAIN, 13));
-            dateRow.add(c);
-        }
-        dateRow.add(label("（年 / 月 / 日）"));
-        form.add(dateRow, gc);
+        addField(form, "标签（空格或逗号分隔）", styleField(tagsField, 34));
 
-        // 日期复选框联动：未勾选时禁用三个日期下拉框
-        java.awt.event.ItemListener dateToggle = new java.awt.event.ItemListener() {
-            @Override
-            public void itemStateChanged(java.awt.event.ItemEvent e) {
-                boolean on = dueCheck.isSelected();
-                yearCombo.setEnabled(on);
-                monthCombo.setEnabled(on);
-                dayCombo.setEnabled(on);
-            }
-        };
-        dueCheck.addItemListener(dateToggle);
-        dueCheck.setSelected(true);   // 先触发一次让状态同步
-        dateToggle.itemStateChanged(null);
-        dueCheck.setSelected(editing == null || editing.getDueDate() != null);
+        JPanel advancedRow = row();
+        advancedRow.add(label("重复"));
+        styleCombo(recurrenceCombo);
+        advancedRow.add(recurrenceCombo);
+        advancedRow.add(Box.createHorizontalStrut(16));
+        advancedRow.add(label("预计耗时"));
+        styleField(estimateField, 30);
+        estimateField.setPreferredSize(new Dimension(56, 30));
+        advancedRow.add(estimateField);
+        advancedRow.add(label("分钟"));
+        addFullRow(form, advancedRow);
 
-        getContentPane().add(form, BorderLayout.CENTER);
+        JPanel hint = row();
+        JLabel hintLabel = new JLabel("一句话示例：明天下午3点 复习高数 #学习 高优先级");
+        hintLabel.setFont(Theme.font(Font.PLAIN, 12));
+        hintLabel.setForeground(Theme.TEXT_SUB);
+        hint.add(hintLabel);
+        addFullRow(form, hint);
+        return form;
+    }
 
-        // ---------- 底部按钮区 ----------
-        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 14));
-        bottom.setBackground(Color.WHITE);
+    private JPanel buildButtons() {
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 12));
+        bottom.setBackground(Theme.CARD);
         JButton cancelBtn = new JButton("取 消");
         cancelBtn.setFont(Theme.font(Font.PLAIN, 13));
         cancelBtn.addActionListener(new java.awt.event.ActionListener() {
@@ -176,107 +181,312 @@ public class TaskEditorDialog extends JDialog {
         });
         bottom.add(cancelBtn);
         bottom.add(saveBtn);
-        getContentPane().add(bottom, BorderLayout.SOUTH);
+        return bottom;
+    }
 
-        // ---------- 编辑模式：回填旧数据 ----------
+    private void populateForm() {
+        LocalDate baseDate = LocalDate.now();
+        int currentYear = baseDate.getYear();
+        int minYear = baseDate.getYear();
+        if (editing != null && editing.getDueAt() != null) {
+            baseDate = editing.getDueAt().toLocalDate();
+            minYear = Math.min(minYear, baseDate.getYear());
+        }
+        for (int y = minYear; y <= Math.max(currentYear + 5, baseDate.getYear()); y++) {
+            yearCombo.addItem(Integer.valueOf(y));
+        }
+        for (int m = 1; m <= 12; m++) {
+            monthCombo.addItem(Integer.valueOf(m));
+        }
+        for (int d = 1; d <= 31; d++) {
+            dayCombo.addItem(Integer.valueOf(d));
+        }
+        yearCombo.setSelectedItem(Integer.valueOf(baseDate.getYear()));
+        monthCombo.setSelectedItem(Integer.valueOf(baseDate.getMonthValue()));
+        syncDays();
+        dayCombo.setSelectedItem(Integer.valueOf(baseDate.getDayOfMonth()));
+
         if (editing != null) {
             titleField.setText(editing.getTitle());
             noteArea.setText(editing.getNote());
             priorityCombo.setSelectedItem(editing.getPriority());
             categoryCombo.setSelectedItem(editing.getCategory());
-            if (editing.getDueDate() != null) {
-                yearCombo.setSelectedItem(Integer.valueOf(editing.getDueDate().getYear()));
-                monthCombo.setSelectedItem(Integer.valueOf(editing.getDueDate().getMonthValue()));
-                syncDays();
-                dayCombo.setSelectedItem(Integer.valueOf(editing.getDueDate().getDayOfMonth()));
+            tagsField.setText(join(editing.getTags(), " "));
+            recurrenceCombo.setSelectedItem(editing.getRecurrence());
+            if (editing.getDueAt() != null) {
+                dueTimeField.setText(editing.getDueAt().toLocalTime().format(SHORT_TIME));
             }
+            if (editing.getEstimatedMinutes() > 0) {
+                estimateField.setText(String.valueOf(editing.getEstimatedMinutes()));
+            }
+            subtaskArea.setText(formatSubtaskLines(editing.getSubtasks()));
+            subtaskArea.setCaretPosition(0);
         }
-        getRootPane().setDefaultButton(null);
-    }
+        dueCheck.setSelected(editing == null || editing.getDueAt() != null);
+        syncDueEnabled();
 
-    private JLabel label(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.font(Font.PLAIN, 13));
-        l.setForeground(Theme.TEXT_SUB);
-        return l;
-    }
-
-    /** 初始化年（当前年~当前年+5）、月（1-12）、日（1-31）三个下拉框。 */
-    private void buildDateCombos() {
-        int thisYear = LocalDate.now().getYear();
-        for (int y = thisYear; y <= thisYear + 5; y++) {
-            yearCombo.addItem(y);
-        }
-        for (int m = 1; m <= 12; m++) {
-            monthCombo.addItem(m);
-        }
-        for (int d = 1; d <= 31; d++) {
-            dayCombo.addItem(d);
-        }
-        yearCombo.setSelectedItem(thisYear);
-        monthCombo.setSelectedItem(LocalDate.now().getMonthValue());
-        dayCombo.setSelectedItem(LocalDate.now().getDayOfMonth());
-        // 月/年变化时同步天数（例如 2 月最多 28/29 天），防止拼出非法日期
-        java.awt.event.ItemListener resync = new java.awt.event.ItemListener() {
+        yearCombo.addItemListener(new java.awt.event.ItemListener() {
             @Override
             public void itemStateChanged(java.awt.event.ItemEvent e) {
                 syncDays();
             }
-        };
-        yearCombo.addItemListener(resync);
-        monthCombo.addItemListener(resync);
+        });
+        monthCombo.addItemListener(new java.awt.event.ItemListener() {
+            @Override
+            public void itemStateChanged(java.awt.event.ItemEvent e) {
+                syncDays();
+            }
+        });
+        dueCheck.addItemListener(new java.awt.event.ItemListener() {
+            @Override
+            public void itemStateChanged(java.awt.event.ItemEvent e) {
+                syncDueEnabled();
+            }
+        });
     }
 
-    /** 根据所选年月重新生成「日」下拉框的可选项，并尽量保持原选择。 */
     private void syncDays() {
         Integer year = (Integer) yearCombo.getSelectedItem();
         Integer month = (Integer) monthCombo.getSelectedItem();
         if (year == null || month == null) {
             return;
         }
-        int maxDay = LocalDate.of(year, month, 1).lengthOfMonth();
+        int maxDay = YearMonth.of(year.intValue(), month.intValue()).lengthOfMonth();
         Integer old = (Integer) dayCombo.getSelectedItem();
         dayCombo.removeAllItems();
         for (int d = 1; d <= maxDay; d++) {
-            dayCombo.addItem(d);
+            dayCombo.addItem(Integer.valueOf(d));
         }
-        if (old != null && old <= maxDay) {
-            dayCombo.setSelectedItem(old);
+        if (old != null) {
+            dayCombo.setSelectedItem(Integer.valueOf(Math.min(old.intValue(), maxDay)));
         }
     }
 
-    /** 收集表单数据并保存；业务异常弹窗提示，不关闭对话框。 */
+    private void syncDueEnabled() {
+        boolean on = dueCheck.isSelected();
+        yearCombo.setEnabled(on);
+        monthCombo.setEnabled(on);
+        dayCombo.setEnabled(on);
+        dueTimeField.setEnabled(on);
+    }
+
+    private void addField(JPanel form, String label, JComponent component) {
+        JLabel l = label(label);
+        l.setAlignmentX(Component.LEFT_ALIGNMENT);
+        l.setBorder(BorderFactory.createEmptyBorder(5, 0, 2, 0));
+        form.add(l);
+        component.setAlignmentX(Component.LEFT_ALIGNMENT);
+        addFullRow(form, component);
+    }
+
+    private void addFullRow(JPanel form, JComponent component) {
+        form.add(component);
+        form.add(Box.createVerticalStrut(4));
+    }
+
+    private JTextField styleField(JTextField field, int height) {
+        field.setFont(Theme.font(Font.PLAIN, 14));
+        field.setBackground(Theme.FIELD_BG);
+        field.setForeground(Theme.TEXT_MAIN);
+        field.setCaretColor(Theme.TEXT_MAIN);
+        field.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(Theme.LINE, 1, true),
+                BorderFactory.createEmptyBorder(5, 8, 5, 8)));
+        field.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        field.setPreferredSize(new Dimension(200, height));
+        return field;
+    }
+
+    private JScrollPane scrollFor(JTextArea area, int height) {
+        area.setFont(Theme.font(Font.PLAIN, 13));
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setBackground(Theme.FIELD_BG);
+        area.setForeground(Theme.TEXT_MAIN);
+        area.setCaretColor(Theme.TEXT_MAIN);
+        area.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        JScrollPane scroll = new JScrollPane(area);
+        scroll.setBorder(BorderFactory.createLineBorder(Theme.LINE, 1, true));
+        scroll.getViewport().setBackground(Theme.FIELD_BG);
+        scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        scroll.setPreferredSize(new Dimension(200, height));
+        return scroll;
+    }
+
+    private void styleCombo(JComboBox<?> combo) {
+        combo.setFont(Theme.font(Font.PLAIN, 13));
+        combo.setBackground(Theme.FIELD_BG);
+        combo.setForeground(Theme.TEXT_MAIN);
+    }
+
+    private void busyCombo(JComboBox<Integer> combo) {
+        combo.setFont(Theme.font(Font.PLAIN, 13));
+        combo.setBackground(Theme.FIELD_BG);
+        combo.setForeground(Theme.TEXT_MAIN);
+        combo.setPreferredSize(new Dimension(62, 28));
+    }
+
+    private JPanel row() {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        row.setBackground(Theme.CARD);
+        row.setAlignmentX(Component.LEFT_ALIGNMENT);
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        return row;
+    }
+
+    private JLabel label(String text) {
+        JLabel label = new JLabel(text);
+        label.setFont(Theme.font(Font.PLAIN, 13));
+        label.setForeground(Theme.TEXT_SUB);
+        return label;
+    }
+
     private void save() {
         try {
-            LocalDate due = dueCheck.isSelected()
-                    ? LocalDate.of((Integer) yearCombo.getSelectedItem(),
-                                  (Integer) monthCombo.getSelectedItem(),
-                                  (Integer) dayCombo.getSelectedItem())
-                    : null;
-            Priority p = (Priority) priorityCombo.getSelectedItem();
-            String category = (String) categoryCombo.getSelectedItem();
-            if (editing == null) {
-                service.addTask(titleField.getText(), noteArea.getText(), p, category, due);
-            } else {
-                service.updateTask(new Task(editing.getId(), titleField.getText(),
-                        noteArea.getText(), p, category, due,
-                        editing.isCompleted(), editing.getCreatedAt()));
+            LocalDateTime dueAt = null;
+            if (dueCheck.isSelected()) {
+                LocalDate date = LocalDate.of(((Integer) yearCombo.getSelectedItem()).intValue(),
+                        ((Integer) monthCombo.getSelectedItem()).intValue(),
+                        ((Integer) dayCombo.getSelectedItem()).intValue());
+                dueAt = LocalDateTime.of(date, parseDueTime(dueTimeField.getText()));
             }
-            dispose();   // 保存成功才关闭对话框
+            Priority priority = (Priority) priorityCombo.getSelectedItem();
+            String category = (String) categoryCombo.getSelectedItem();
+            List<String> tags = splitTags(tagsField.getText());
+            List<Subtask> subtasks = parseSubtaskLines(subtaskArea.getText());
+            int estimate = parseEstimateMinutes(estimateField.getText());
+            Recurrence recurrence = (Recurrence) recurrenceCombo.getSelectedItem();
+            TaskDetails details = new TaskDetails(titleField.getText(), noteArea.getText(),
+                    priority, category, dueAt, subtasks, tags, recurrence, estimate);
+            if (editing == null) {
+                service.addTask(details);
+            } else {
+                service.editTask(editing.getId(), details);
+            }
+            dispose();
         } catch (TaskException ex) {
-            // 业务异常（标题为空等）：友好提示，对话框保持打开
-            JOptionPane.showMessageDialog(this, ex.getMessage(),
-                    "保存失败", JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "保存失败",
+                    JOptionPane.WARNING_MESSAGE);
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "保存失败",
+                    JOptionPane.WARNING_MESSAGE);
         }
     }
 
-    /** 优先级下拉框渲染器：给每个选项画上对应颜色的圆点。 */
+    static LocalTime parseDueTime(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return LocalTime.of(23, 59);
+        }
+        Matcher matcher = TIME_PATTERN.matcher(text.trim());
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("时间格式应为 HH:mm，例如 15:30。");
+        }
+        int hour = Integer.parseInt(matcher.group(1));
+        int minute = Integer.parseInt(matcher.group(2));
+        if (hour > 23 || minute > 59) {
+            throw new IllegalArgumentException("时间必须在 00:00 到 23:59 之间。");
+        }
+        return LocalTime.of(hour, minute);
+    }
+
+    static List<Subtask> parseSubtaskLines(String text) {
+        List<Subtask> result = new ArrayList<Subtask>();
+        if (text == null) {
+            return result;
+        }
+        String[] lines = text.split("\\r?\\n");
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            boolean done = false;
+            if (line.toLowerCase(Locale.ROOT).startsWith("[x]")) {
+                done = true;
+                line = line.substring(3).trim();
+            } else if (line.startsWith("[ ]")) {
+                line = line.substring(3).trim();
+            }
+            if (!line.isEmpty()) {
+                result.add(new Subtask(line, done));
+            }
+        }
+        return result;
+    }
+
+    static String formatSubtaskLines(List<Subtask> subtasks) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < subtasks.size(); i++) {
+            Subtask subtask = subtasks.get(i);
+            if (i > 0) {
+                sb.append('\n');
+            }
+            if (subtask.isCompleted()) {
+                sb.append("[x] ");
+            }
+            sb.append(subtask.getTitle());
+        }
+        return sb.toString();
+    }
+
+    static int parseEstimateMinutes(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return 0;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("预计耗时必须填写整数分钟，可留空。");
+        }
+        if (value < 0 || value > 1440) {
+            throw new IllegalArgumentException("预计耗时必须在 0 到 1440 分钟之间。");
+        }
+        return value;
+    }
+
+    private static List<String> splitTags(String text) {
+        List<String> result = new ArrayList<String>();
+        if (text == null) {
+            return result;
+        }
+        for (String token : text.split("[\\s,，]+")) {
+            if (!token.trim().isEmpty()) {
+                result.add(token.trim());
+            }
+        }
+        return result;
+    }
+
+    private static String join(List<String> items, String separator) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                sb.append(separator);
+            }
+            sb.append(items.get(i));
+        }
+        return sb.toString();
+    }
+
+    // ==================== 自动化辅助方法 ====================
+
+    public JTextField getTitleFieldForAutomation() {
+        return titleField;
+    }
+
+    public void selectPriorityForAutomation(Priority priority) {
+        if (priority != null) {
+            priorityCombo.setSelectedItem(priority);
+        }
+    }
+
     private static class PriorityRenderer extends DefaultListCellRenderer {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public Component getListCellRendererComponent(javax.swing.JList<?> list,
-                Object value, int index, boolean isSelected, boolean cellHasFocus) {
+        public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                      boolean isSelected, boolean cellHasFocus) {
             Component c = super.getListCellRendererComponent(list, value, index,
                     isSelected, cellHasFocus);
             if (value instanceof Priority) {

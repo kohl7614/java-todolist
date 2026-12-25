@@ -10,6 +10,7 @@ import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.time.LocalDateTime;
 
 import javax.swing.JComponent;
 
@@ -140,6 +141,11 @@ public class TaskCardPanel extends JComponent {
         });
     }
 
+    /** 列表按 id 复用时可见当前快照是否已经过期。 */
+    public Task getTask() {
+        return task;
+    }
+
     /** 悬浮提示：完整标题 + 备注 + 创建时间。 */
     private String buildTooltip() {
         StringBuilder sb = new StringBuilder("<html><b>" + escape(task.getTitle()) + "</b>");
@@ -148,8 +154,30 @@ public class TaskCardPanel extends JComponent {
         }
         sb.append("<br><font color='#8A91A0'>分类：").append(task.getCategory())
           .append("&#160;&#160;创建于：").append(task.getCreatedAt().toLocalDate())
-          .append("</font></html>");
-        return sb.toString();
+          .append("</font>");
+        StringBuilder more = new StringBuilder();
+        if (!task.getTags().isEmpty()) {
+            more.append("<br>标签：");
+            for (String tag : task.getTags()) {
+                more.append("#").append(escape(tag)).append(" ");
+            }
+        }
+        if (task.getEstimatedMinutes() > 0) {
+            more.append("<br>预计耗时：").append(task.getEstimatedMinutes()).append(" 分钟");
+        }
+        if (task.getRecurrence() != todolist.model.Recurrence.NONE) {
+            more.append("<br>重复：").append(task.getRecurrence().getLabel());
+        }
+        if (!task.getSubtasks().isEmpty()) {
+            int done = 0;
+            for (todolist.model.Subtask subtask : task.getSubtasks()) {
+                if (subtask.isCompleted()) {
+                    done++;
+                }
+            }
+            more.append("<br>子任务：").append(done).append("/").append(task.getSubtasks().size());
+        }
+        return sb.append(more).append("</html>").toString();
     }
 
     private static String escape(String s) {
@@ -165,8 +193,9 @@ public class TaskCardPanel extends JComponent {
 
         int w = getWidth(), h = getHeight();
 
+        LocalDateTime now = LocalDateTime.now();
         // ---------- 1. 卡片圆角底 ----------
-        Color bg = hover ? new Color(0xFDFEFF) : Theme.CARD;
+        Color bg = hover ? mix(Theme.PRIMARY, Theme.CARD, 0.05f) : Theme.CARD;
         Theme.fillRound(g2, 0, 0, w, h, 12, bg);
         // 左侧色条：优先级主色，高度更高、更醒目
         g2.setColor(task.getPriority().getColor());
@@ -197,17 +226,47 @@ public class TaskCardPanel extends JComponent {
         int chipY = 44;
         int x = titleX;
         x = drawChip(g2, x, chipY, "优先级·" + task.getPriority().getLabel(),
-                task.getPriority().getColor(), task.getPriority().getLightColor()) + 8;
+                task.getPriority().getColor(), Theme.tint(task.getPriority().getColor())) + 8;
         Color catColor = Theme.categoryColor(task.getCategory());
-        x = drawChip(g2, x, chipY, task.getCategory(), catColor, mix(catColor, Color.WHITE, 0.88f)) + 8;
+        x = drawChip(g2, x, chipY, task.getCategory(), catColor, Theme.tint(catColor)) + 8;
         // 截止日期标签：逾期红色、今日到期橙色、普通灰色
         if (task.getDueDate() != null) {
-            Color dueFg = task.isOverdue() ? Theme.OVERDUE
-                    : (!task.isCompleted() && "今天到期".equals(task.dueText()) ? Theme.DUE_TODAY : Theme.TEXT_SUB);
-            Color dueBg = task.isOverdue() ? new Color(0xFFEBEB)
-                    : (!task.isCompleted() && "今天到期".equals(task.dueText()) ? new Color(0xFFF4DE) : Theme.FIELD_BG);
-            String dueLabel = "\u2691 " + task.dueText();   // ⚑ 小旗图标
-            drawChip(g2, x, chipY, dueLabel, dueFg, dueBg);
+            boolean overdue = task.isOverdue(now);
+            boolean today = task.isDueToday(now);
+            Color dueFg = overdue ? Theme.OVERDUE : (today ? Theme.DUE_TODAY : Theme.TEXT_SUB);
+            Color dueBg = overdue ? Theme.tint(Theme.OVERDUE)
+                    : (today ? Theme.tint(Theme.DUE_TODAY) : Theme.FIELD_BG);
+            String dueLabel = "\u2691 " + task.dueText(now);   // ⚑ 小旗图标
+            if (task.getRecurrence() != todolist.model.Recurrence.NONE) {
+                dueLabel += " · " + task.getRecurrence().getLabel();
+            }
+            x = drawChip(g2, x, chipY, dueLabel, dueFg, dueBg) + 8;
+        }
+        int maxChipX = w - 92;
+        if (!task.getSubtasks().isEmpty()) {
+            int done = 0;
+            for (todolist.model.Subtask subtask : task.getSubtasks()) {
+                if (subtask.isCompleted()) {
+                    done++;
+                }
+            }
+            String text = "子任务 " + done + "/" + task.getSubtasks().size();
+            int width = chipWidth(g2, text) + 8;
+            if (x + width <= maxChipX) {
+                x = drawChip(g2, x, chipY, text, Theme.PRIMARY, Theme.tint(Theme.PRIMARY)) + 8;
+            }
+        }
+        for (int i = 0; i < task.getTags().size(); i++) {
+            String text = "#" + task.getTags().get(i);
+            int width = chipWidth(g2, text) + 8;
+            if (x + width > maxChipX) {
+                int more = task.getTags().size() - i;
+                if (more > 0 && x + chipWidth(g2, "+" + more) + 8 <= maxChipX) {
+                    drawChip(g2, x, chipY, "+" + more, Theme.TEXT_SUB, Theme.FIELD_BG);
+                }
+                break;
+            }
+            x = drawChip(g2, x, chipY, text, Theme.TEXT_SUB, Theme.FIELD_BG) + 8;
         }
 
         // ---------- 5. 右侧悬浮操作按钮 ----------
@@ -233,7 +292,7 @@ public class TaskCardPanel extends JComponent {
             g2.drawLine(cx - 2, cy + 5, cx + 6, cy - 5);
         } else {
             g2.setStroke(new java.awt.BasicStroke(2f));
-            g2.setColor(hover || checkPreview ? Theme.PRIMARY : new Color(0xC4C9D6));
+            g2.setColor(hover || checkPreview ? Theme.PRIMARY : Theme.TEXT_DONE);
             g2.drawOval(cx - r, cy - r, r * 2, r * 2);
         }
     }
@@ -253,9 +312,9 @@ public class TaskCardPanel extends JComponent {
         editRect.setBounds(delRect.x - btnW - 8, by, btnW, btnH);
 
         drawTextButton(g2, editRect, "编辑", hoverEdit ? Theme.PRIMARY : Theme.TEXT_SUB,
-                hoverEdit ? new Color(0xEBF0FF) : Theme.FIELD_BG);
+                hoverEdit ? Theme.tint(Theme.PRIMARY) : Theme.FIELD_BG);
         drawTextButton(g2, delRect, "删除", hoverDel ? Theme.OVERDUE : Theme.TEXT_SUB,
-                hoverDel ? new Color(0xFFEBEB) : Theme.FIELD_BG);
+                hoverDel ? Theme.tint(Theme.OVERDUE) : Theme.FIELD_BG);
     }
 
     private void drawTextButton(Graphics2D g2, Rectangle rect, String text, Color fg, Color bg) {
@@ -282,6 +341,11 @@ public class TaskCardPanel extends JComponent {
         g2.setColor(fg);
         g2.drawString(text, x + 8, y + chipH / 2 - fm.getHeight() / 2 + fm.getAscent());
         return x + chipW;
+    }
+
+    private int chipWidth(Graphics2D g2, String text) {
+        g2.setFont(Theme.font(Font.PLAIN, 12));
+        return g2.getFontMetrics().stringWidth(text) + 16;
     }
 
     /** 文本过长时截断并追加省略号。 */

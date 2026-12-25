@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDateTime;
 
 import todolist.model.Priority;
 import todolist.model.Task;
@@ -16,9 +17,15 @@ import todolist.model.Task;
 public class TaskStats {
 
     private final List<Task> allTasks;
+    private final LocalDateTime now;
 
     public TaskStats(List<Task> allTasks) {
+        this(allTasks, LocalDateTime.now());
+    }
+
+    public TaskStats(List<Task> allTasks, LocalDateTime now) {
         this.allTasks = allTasks;
+        this.now = now;
     }
 
     public int getTotal() {
@@ -37,7 +44,7 @@ public class TaskStats {
     public int getOverdueCount() {
         int n = 0;
         for (Task t : allTasks) {
-            if (t.isOverdue()) {
+            if (t.isOverdue(now)) {
                 n++;
             }
         }

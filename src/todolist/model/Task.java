@@ -1,84 +1,218 @@
 package todolist.model;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 
 /**
- * 任务实体类（不可变对象）。
- * <p>一条待办任务包含：编号、标题、备注、优先级、分类、截止日期、
- * 完成状态和创建时间。所有字段都用 {@code final} 修饰，一旦创建便不可修改，
- * 「编辑」「勾选完成」等操作通过构造新的 Task 对象整体替换，从源头上避免了
- * 多处代码共享可变状态带来的隐患。</p>
+ * 任务实体（不可变）。v2 在原有字段上增加截止时刻、完成时刻、子任务、标签、
+ * 重复规则、预计耗时、软删除与重复链父 id。所有修改通过 Builder 生成新对象。
  */
 public class Task {
 
-    /** 用于界面显示的截止日期格式 */
-    private static final DateTimeFormatter DUE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter DATE_TIME_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private final int id;                 // 任务唯一编号
-    private final String title;           // 任务标题
-    private final String note;            // 备注说明
-    private final Priority priority;      // 优先级
-    private final String category;        // 分类：工作/学习/生活/其他
-    private final LocalDate dueDate;      // 截止日期（可为 null，表示无期限）
-    private final boolean completed;      // 是否已完成
-    private final LocalDateTime createdAt;// 创建时间
+    private final int id;
+    private final String title;
+    private final String note;
+    private final Priority priority;
+    private final String category;
+    private final LocalDateTime dueAt;
+    private final boolean completed;
+    private final LocalDateTime createdAt;
+    private final LocalDateTime completedAt;
+    private final List<Subtask> subtasks;
+    private final List<String> tags;
+    private final Recurrence recurrence;
+    private final int estimatedMinutes;
+    private final boolean deleted;
+    private final LocalDateTime deletedAt;
+    private final int recurrenceParentId;
 
     /**
-     * 构造一个任务对象。
-     *
-     * @param id         任务编号（正整数，由 TaskService 统一分配）
-     * @param title      任务标题（不允许空白）
-     * @param note       备注说明（可为空串）
-     * @param priority   优先级（不允许 null）
-     * @param category   分类名称（不允许 null）
-     * @param dueDate    截止日期，null 表示没有期限
-     * @param completed  是否已完成
-     * @param createdAt  创建时间
+     * 兼容 v1 界面的构造方法：旧 dueDate 扩成当天 23:59。
      */
     public Task(int id, String title, String note, Priority priority,
                 String category, LocalDate dueDate, boolean completed,
                 LocalDateTime createdAt) {
-        this.id = id;
-        this.title = title;
-        this.note = note == null ? "" : note;
-        this.priority = priority == null ? Priority.MEDIUM : priority;
-        this.category = category == null ? "其他" : category;
-        this.dueDate = dueDate;
-        this.completed = completed;
-        this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
+        this(id, title, note, priority, category,
+                dueDate == null ? null : dueDate.atTime(23, 59), completed,
+                createdAt, null,
+                Collections.<Subtask>emptyList(), Collections.<String>emptyList(),
+                Recurrence.NONE, 0, false, null, 0);
     }
 
-    /** 返回「完成状态取反」的新任务对象，用于勾选/取消勾选。 */
-    public Task withCompleted(boolean newCompleted) {
-        return new Task(id, title, note, priority, category, dueDate, newCompleted, createdAt);
+    private Task(int id, String title, String note, Priority priority,
+                 String category, LocalDateTime dueAt, boolean completed,
+                 LocalDateTime createdAt, LocalDateTime completedAt,
+                 List<Subtask> subtasks, List<String> tags, Recurrence recurrence,
+                 int estimatedMinutes, boolean deleted, LocalDateTime deletedAt,
+                 int recurrenceParentId) {
+        this.id = id;
+        this.title = title == null ? "" : title;
+        this.note = note == null ? "" : note;
+        this.priority = priority == null ? Priority.MEDIUM : priority;
+        this.category = category == null || category.trim().isEmpty() ? "其他" : category;
+        this.dueAt = dueAt;
+        this.completed = completed;
+        this.createdAt = createdAt == null ? LocalDateTime.now() : createdAt;
+        this.completedAt = completedAt;
+        this.subtasks = copySubtasks(subtasks);
+        this.tags = copyStrings(tags);
+        this.recurrence = recurrence == null ? Recurrence.NONE : recurrence;
+        this.estimatedMinutes = estimatedMinutes;
+        this.deleted = deleted;
+        this.deletedAt = deletedAt;
+        this.recurrenceParentId = recurrenceParentId;
+    }
+
+    /** 返回以当前任务全部字段为初值的 Builder。 */
+    public Builder toBuilder() {
+        return new Builder(id)
+                .title(title)
+                .note(note)
+                .priority(priority)
+                .category(category)
+                .dueAt(dueAt)
+                .completed(completed)
+                .createdAt(createdAt)
+                .completedAt(completedAt)
+                .subtasks(subtasks)
+                .tags(tags)
+                .recurrence(recurrence)
+                .estimatedMinutes(estimatedMinutes)
+                .deleted(deleted)
+                .deletedAt(deletedAt)
+                .recurrenceParentId(recurrenceParentId);
     }
 
     /**
-     * 判断任务是否已逾期：未完成且截止日期早于今天。
-     * 业务规则集中在一个方法里，界面与统计模块共用，避免规则散落。
+     * 完成/取消完成。完成时记录此刻，取消完成时清空完成时刻。
      */
-    public boolean isOverdue() {
-        return !completed && dueDate != null && dueDate.isBefore(LocalDate.now());
+    public Task withCompleted(boolean newCompleted, LocalDateTime now) {
+        LocalDateTime stamp = now == null ? LocalDateTime.now() : now;
+        return toBuilder()
+                .completed(newCompleted)
+                .completedAt(newCompleted ? stamp : null)
+                .build();
     }
 
-    /** 距离截止日期的人性化描述，例如「已逾期2天」「今天到期」「还剩3天」。 */
-    public String dueText() {
-        if (dueDate == null) {
+    public Task withCompleted(boolean newCompleted) {
+        return withCompleted(newCompleted, LocalDateTime.now());
+    }
+
+    /** 软删除/恢复。 */
+    public Task withDeleted(boolean newDeleted, LocalDateTime now) {
+        LocalDateTime stamp = now == null ? LocalDateTime.now() : now;
+        return toBuilder()
+                .deleted(newDeleted)
+                .deletedAt(newDeleted ? stamp : null)
+                .build();
+    }
+
+    /**
+     * 根据重复规则创建下一个任务。至少推进一个周期，并继续推进直到晚于 now。
+     * 子任务重置为未完成，完成/删除状态清空，新任务 id 由调用方传入。
+     */
+    public Task nextOccurrence(int newId, LocalDateTime now) {
+        if (recurrence == Recurrence.NONE || dueAt == null) {
+            return null;
+        }
+        LocalDateTime next = recurrence.next(dueAt);
+        while (next != null && !next.isAfter(now)) {
+            LocalDateTime after = recurrence.next(next);
+            if (after == null) {
+                return null;
+            }
+            next = after;
+        }
+        if (next == null) {
+            return null;
+        }
+        List<Subtask> reset = new ArrayList<Subtask>();
+        for (Subtask subtask : subtasks) {
+            reset.add(subtask.withCompleted(false));
+        }
+        return new Builder(newId)
+                .title(title)
+                .note(note)
+                .priority(priority)
+                .category(category)
+                .dueAt(next)
+                .completed(false)
+                .createdAt(now)
+                .completedAt(null)
+                .subtasks(reset)
+                .tags(tags)
+                .recurrence(recurrence)
+                .estimatedMinutes(estimatedMinutes)
+                .deleted(false)
+                .deletedAt(null)
+                .recurrenceParentId(id)
+                .build();
+    }
+
+    public boolean isOverdue(LocalDateTime now) {
+        return !completed && !deleted && dueAt != null && dueAt.isBefore(now);
+    }
+
+    public boolean isOverdue() {
+        return isOverdue(LocalDateTime.now());
+    }
+
+    public boolean isDueToday(LocalDateTime now) {
+        return !completed && !deleted && dueAt != null
+                && dueAt.toLocalDate().equals(now.toLocalDate());
+    }
+
+    /** 距离截止日期的人性化描述。传入 now 便于规则测试。 */
+    public String dueText(LocalDateTime now) {
+        if (dueAt == null) {
             return "无期限";
         }
         if (completed) {
-            return dueDate.format(DUE_FORMAT);
+            if (dueAt.toLocalTime().equals(LocalTime.of(23, 59))) {
+                return dueAt.format(DATE_FORMAT);
+            }
+            return dueAt.format(DATE_TIME_FORMAT);
         }
-        long days = LocalDate.now().until(dueDate).getDays();
-        if (days < 0) {
-            return "已逾期 " + (-days) + " 天";
+        if (dueAt.isBefore(now)) {
+            Duration duration = Duration.between(dueAt, now);
+            long days = duration.toDays();
+            if (days > 0) {
+                return "已逾期 " + days + " 天";
+            }
+            long hours = duration.toHours();
+            if (hours > 0) {
+                return "已逾期 " + hours + " 小时";
+            }
+            long minutes = duration.toMinutes();
+            if (minutes > 0) {
+                return "已逾期 " + minutes + " 分钟";
+            }
+            return "刚刚逾期";
         }
-        if (days == 0) {
+        if (dueAt.toLocalDate().equals(now.toLocalDate())) {
             return "今天到期";
         }
-        return "还剩 " + days + " 天";
+        long days = java.time.temporal.ChronoUnit.DAYS.between(
+                now.toLocalDate(), dueAt.toLocalDate());
+        if (days > 0) {
+            return "还剩 " + days + " 天";
+        }
+        return "今天到期";
+    }
+
+    public String dueText() {
+        return dueText(LocalDateTime.now());
     }
 
     public int getId() {
@@ -101,8 +235,13 @@ public class Task {
         return category;
     }
 
+    public LocalDateTime getDueAt() {
+        return dueAt;
+    }
+
+    /** 兼容 v1 的日期读取：只取截止时刻的本地日期。 */
     public LocalDate getDueDate() {
-        return dueDate;
+        return dueAt == null ? null : dueAt.toLocalDate();
     }
 
     public boolean isCompleted() {
@@ -113,14 +252,204 @@ public class Task {
         return createdAt;
     }
 
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public List<Subtask> getSubtasks() {
+        return subtasks;
+    }
+
+    public List<String> getTags() {
+        return tags;
+    }
+
+    public Recurrence getRecurrence() {
+        return recurrence;
+    }
+
+    public int getEstimatedMinutes() {
+        return estimatedMinutes;
+    }
+
+    public boolean isDeleted() {
+        return deleted;
+    }
+
+    public LocalDateTime getDeletedAt() {
+        return deletedAt;
+    }
+
+    public int getRecurrenceParentId() {
+        return recurrenceParentId;
+    }
+
     /** 截止日期的 yyyy-MM-dd 文本，无期限时返回空串。 */
     public String dueDateText() {
-        return dueDate == null ? "" : dueDate.format(DUE_FORMAT);
+        return dueAt == null ? "" : dueAt.toLocalDate().format(DATE_FORMAT);
+    }
+
+    private static List<Subtask> copySubtasks(List<Subtask> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableList(new ArrayList<Subtask>(source));
+    }
+
+    private static List<String> copyStrings(List<String> source) {
+        if (source == null || source.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableList(new ArrayList<String>(source));
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof Task)) {
+            return false;
+        }
+        Task that = (Task) other;
+        return id == that.id && completed == that.completed && deleted == that.deleted
+                && estimatedMinutes == that.estimatedMinutes
+                && recurrenceParentId == that.recurrenceParentId
+                && Objects.equals(title, that.title)
+                && Objects.equals(note, that.note)
+                && priority == that.priority
+                && Objects.equals(category, that.category)
+                && Objects.equals(dueAt, that.dueAt)
+                && Objects.equals(createdAt, that.createdAt)
+                && Objects.equals(completedAt, that.completedAt)
+                && Objects.equals(subtasks, that.subtasks)
+                && Objects.equals(tags, that.tags)
+                && recurrence == that.recurrence
+                && Objects.equals(deletedAt, that.deletedAt);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(Integer.valueOf(id), title, note, priority, category, dueAt,
+                Boolean.valueOf(completed), createdAt, completedAt, subtasks, tags,
+                recurrence, Integer.valueOf(estimatedMinutes), Boolean.valueOf(deleted),
+                deletedAt, Integer.valueOf(recurrenceParentId));
     }
 
     @Override
     public String toString() {
         return "#" + id + " [" + priority.getLabel() + "][" + category + "] "
                 + title + (completed ? "（已完成）" : "") + dueDateText();
+    }
+
+    /** Task 的流式构造器，也可从既有任务复制。 */
+    public static final class Builder {
+
+        private final int id;
+        private String title = "";
+        private String note = "";
+        private Priority priority = Priority.MEDIUM;
+        private String category = "其他";
+        private LocalDateTime dueAt;
+        private boolean completed;
+        private LocalDateTime createdAt;
+        private LocalDateTime completedAt;
+        private List<Subtask> subtasks = Collections.emptyList();
+        private List<String> tags = Collections.emptyList();
+        private Recurrence recurrence = Recurrence.NONE;
+        private int estimatedMinutes;
+        private boolean deleted;
+        private LocalDateTime deletedAt;
+        private int recurrenceParentId;
+
+        public Builder(int id) {
+            this.id = id;
+        }
+
+        public Builder title(String value) {
+            this.title = value;
+            return this;
+        }
+
+        public Builder note(String value) {
+            this.note = value;
+            return this;
+        }
+
+        public Builder priority(Priority value) {
+            this.priority = value;
+            return this;
+        }
+
+        public Builder category(String value) {
+            this.category = value;
+            return this;
+        }
+
+        public Builder dueAt(LocalDateTime value) {
+            this.dueAt = value;
+            return this;
+        }
+
+        public Builder dueDate(LocalDate value) {
+            this.dueAt = value == null ? null : value.atTime(23, 59);
+            return this;
+        }
+
+        public Builder completed(boolean value) {
+            this.completed = value;
+            return this;
+        }
+
+        public Builder createdAt(LocalDateTime value) {
+            this.createdAt = value;
+            return this;
+        }
+
+        public Builder completedAt(LocalDateTime value) {
+            this.completedAt = value;
+            return this;
+        }
+
+        public Builder subtasks(List<Subtask> value) {
+            this.subtasks = value;
+            return this;
+        }
+
+        public Builder tags(List<String> value) {
+            this.tags = value;
+            return this;
+        }
+
+        public Builder recurrence(Recurrence value) {
+            this.recurrence = value;
+            return this;
+        }
+
+        public Builder estimatedMinutes(int value) {
+            this.estimatedMinutes = value;
+            return this;
+        }
+
+        public Builder deleted(boolean value) {
+            this.deleted = value;
+            return this;
+        }
+
+        public Builder deletedAt(LocalDateTime value) {
+            this.deletedAt = value;
+            return this;
+        }
+
+        public Builder recurrenceParentId(int value) {
+            this.recurrenceParentId = value;
+            return this;
+        }
+
+        public Task build() {
+            return new Task(id, title, note, priority, category, dueAt, completed,
+                    createdAt, completedAt, subtasks, tags, recurrence, estimatedMinutes,
+                    deleted, deletedAt, recurrenceParentId);
+        }
     }
 }

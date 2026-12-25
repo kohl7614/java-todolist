@@ -1,3 +1,6 @@
 bin/
+target/
+.m2repo/
 *.class
 .DS_Store
+.superpowers/
