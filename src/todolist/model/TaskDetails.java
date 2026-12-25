@@ -1,6 +1,7 @@
 package todolist.model;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -18,12 +19,21 @@ public final class TaskDetails {
     private final LocalDateTime dueAt;
     private final List<Subtask> subtasks;
     private final List<String> tags;
-    private final Recurrence recurrence;
+    private final RecurrenceRule recurrenceRule;
     private final int estimatedMinutes;
+    private final int remindBeforeMinutes;
 
     public TaskDetails(String title, String note, Priority priority, String category,
                        LocalDateTime dueAt, List<Subtask> subtasks, List<String> tags,
                        Recurrence recurrence, int estimatedMinutes) {
+        this(title, note, priority, category, dueAt, subtasks, tags,
+                RecurrenceRule.simple(recurrence), estimatedMinutes, 0);
+    }
+
+    public TaskDetails(String title, String note, Priority priority, String category,
+                       LocalDateTime dueAt, List<Subtask> subtasks, List<String> tags,
+                       RecurrenceRule recurrenceRule, int estimatedMinutes,
+                       int remindBeforeMinutes) {
         this.title = title;
         this.note = note == null ? "" : note;
         this.priority = priority == null ? Priority.MEDIUM : priority;
@@ -31,8 +41,10 @@ public final class TaskDetails {
         this.dueAt = dueAt;
         this.subtasks = copySubtasks(subtasks);
         this.tags = copyStrings(tags);
-        this.recurrence = recurrence == null ? Recurrence.NONE : recurrence;
+        this.recurrenceRule = recurrenceRule == null
+                ? RecurrenceRule.simple(Recurrence.NONE) : recurrenceRule;
         this.estimatedMinutes = estimatedMinutes;
+        this.remindBeforeMinutes = remindBeforeMinutes;
     }
 
     public String getTitle() {
@@ -64,17 +76,38 @@ public final class TaskDetails {
     }
 
     public Recurrence getRecurrence() {
-        return recurrence;
+        return recurrenceRule.getFrequency();
+    }
+
+    public RecurrenceRule getRecurrenceRule() {
+        return recurrenceRule;
+    }
+
+    public int getRecurrenceInterval() {
+        return recurrenceRule.getInterval();
+    }
+
+    public List<Integer> getRecurrenceWeekdays() {
+        return recurrenceRule.getWeekdays();
+    }
+
+    public LocalDate getRecurrenceUntil() {
+        return recurrenceRule.getUntil();
     }
 
     public int getEstimatedMinutes() {
         return estimatedMinutes;
     }
 
+    public int getRemindBeforeMinutes() {
+        return remindBeforeMinutes;
+    }
+
     public static TaskDetails fromTask(Task task) {
         return new TaskDetails(task.getTitle(), task.getNote(), task.getPriority(),
                 task.getCategory(), task.getDueAt(), task.getSubtasks(), task.getTags(),
-                task.getRecurrence(), task.getEstimatedMinutes());
+                task.getRecurrenceRule(), task.getEstimatedMinutes(),
+                task.getRemindBeforeMinutes());
     }
 
     private static List<Subtask> copySubtasks(List<Subtask> source) {
@@ -108,12 +141,14 @@ public final class TaskDetails {
                 && Objects.equals(dueAt, that.dueAt)
                 && Objects.equals(subtasks, that.subtasks)
                 && Objects.equals(tags, that.tags)
-                && recurrence == that.recurrence;
+                && Objects.equals(recurrenceRule, that.recurrenceRule)
+                && remindBeforeMinutes == that.remindBeforeMinutes;
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(title, note, priority, category, dueAt, subtasks, tags,
-                recurrence, Integer.valueOf(estimatedMinutes));
+                recurrenceRule, Integer.valueOf(estimatedMinutes),
+                Integer.valueOf(remindBeforeMinutes));
     }
 }

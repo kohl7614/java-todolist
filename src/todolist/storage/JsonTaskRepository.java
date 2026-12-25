@@ -27,23 +27,24 @@ import todolist.exception.TaskStorageException;
 import todolist.exception.TaskValidationException;
 import todolist.model.Priority;
 import todolist.model.Recurrence;
+import todolist.model.RecurrenceRule;
 import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.model.TaskDetails;
 import todolist.model.TaskValidator;
 
 /**
- * JSON 文件仓库 v2。
+ * JSON 文件仓库 v3。
  *
  * <ul>
- *   <li>读取 v1 时先原样备份再迁移为 v2；</li>
+ *   <li>读取 v1/v2 时先原样备份再迁移为 v3；</li>
  *   <li>保存时先做每日首份备份，再写临时文件、fsync、原子替换；</li>
  *   <li>任何一条记录不合法都会整体失败，绝不静默跳过。</li>
  * </ul>
  */
 public class JsonTaskRepository implements TaskRepository {
 
-    public static final int CURRENT_VERSION = 2;
+    public static final int CURRENT_VERSION = 3;
 
     private final Path file;
     private final Path backupDir;
@@ -83,7 +84,7 @@ public class JsonTaskRepository implements TaskRepository {
     }
 
     /**
-     * 只读预览任意 v1/v2 JSON：解析并做完整校验，但不迁移、不备份、不改源文件。
+     * 只读预览任意 v1/v2/v3 JSON：解析并做完整校验，但不迁移、不备份、不改源文件。
      */
     public static List<Task> previewFile(Path file) throws TaskStorageException {
         if (file == null || !Files.isRegularFile(file)) {
@@ -108,7 +109,15 @@ public class JsonTaskRepository implements TaskRepository {
             if (version == 1) {
                 List<Task> migrated = readTasks(root, true, fallbackCreatedAt);
                 if (migrate) {
-                    backupBeforeMigration(raw);
+                    backupBeforeMigration(raw, 1);
+                    atomicWrite(file, serialize(migrated));
+                }
+                return migrated;
+            }
+            if (version == 2) {
+                List<Task> migrated = readTasks(root, false, fallbackCreatedAt);
+                if (migrate) {
+                    backupBeforeMigration(raw, 2);
                     atomicWrite(file, serialize(migrated));
                 }
                 return migrated;
@@ -280,7 +289,15 @@ public class JsonTaskRepository implements TaskRepository {
         List<Subtask> subtasks = readSubtasks(m.get("subtasks"));
         List<String> tags = readStrings(m.get("tags"), "tags");
         Recurrence recurrence = readRecurrence(m.get("recurrence"), legacy);
+        int recurrenceInterval = readOptionalInt(
+                m.get("recurrenceInterval"), "recurrenceInterval", 1);
+        List<Integer> recurrenceWeekdays = readIntList(
+                m.get("recurrenceWeekdays"), "recurrenceWeekdays");
+        LocalDate recurrenceUntil = readOptionalDate(
+                m.get("recurrenceUntil"), "recurrenceUntil");
         int estimatedMinutes = readOptionalInt(m.get("estimatedMinutes"), "estimatedMinutes", 0);
+        int remindBeforeMinutes = readOptionalInt(
+                m.get("remindBeforeMinutes"), "remindBeforeMinutes", 0);
         boolean deleted = readBoolean(m.get("deleted"), "deleted", false);
         LocalDateTime deletedAt = readDateTime(m.get("deletedAt"), "deletedAt");
         int recurrenceParentId = readOptionalInt(
@@ -288,8 +305,10 @@ public class JsonTaskRepository implements TaskRepository {
 
         TaskDetails valid;
         try {
+            RecurrenceRule rule = RecurrenceRule.of(recurrence, recurrenceInterval,
+                    recurrenceWeekdays, recurrenceUntil);
             valid = TaskValidator.validate(new TaskDetails(title, note, priority, category,
-                    dueAt, subtasks, tags, recurrence, estimatedMinutes));
+                    dueAt, subtasks, tags, rule, estimatedMinutes, remindBeforeMinutes));
         } catch (TaskValidationException e) {
             throw new TaskStorageException("任务内容不合法：" + e.getMessage(), e);
         }
@@ -305,8 +324,9 @@ public class JsonTaskRepository implements TaskRepository {
                 .completedAt(completedAt)
                 .subtasks(valid.getSubtasks())
                 .tags(valid.getTags())
-                .recurrence(valid.getRecurrence())
+                .recurrenceRule(valid.getRecurrenceRule())
                 .estimatedMinutes(valid.getEstimatedMinutes())
+                .remindBeforeMinutes(valid.getRemindBeforeMinutes())
                 .deleted(deleted)
                 .deletedAt(deletedAt)
                 .recurrenceParentId(recurrenceParentId)
@@ -373,6 +393,38 @@ public class JsonTaskRepository implements TaskRepository {
         } catch (RuntimeException e) {
             throw new TaskStorageException(field + " 格式错误：" + value, e);
         }
+    }
+
+    private LocalDate readOptionalDate(Object value, String field) throws TaskStorageException {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        if (!(value instanceof String)) {
+            throw new TaskStorageException(field + " 不是字符串");
+        }
+        try {
+            return LocalDate.parse((String) value);
+        } catch (RuntimeException e) {
+            throw new TaskStorageException(field + " 格式错误：" + value, e);
+        }
+    }
+
+    private List<Integer> readIntList(Object value, String field) throws TaskStorageException {
+        List<Integer> result = new ArrayList<Integer>();
+        if (value == null) {
+            return result;
+        }
+        if (!(value instanceof List)) {
+            throw new TaskStorageException(field + " 不是数组");
+        }
+        for (Object item : (List<?>) value) {
+            try {
+                result.add(Integer.valueOf(asInt(item, field)));
+            } catch (RuntimeException e) {
+                throw new TaskStorageException(field + " 的元素不是整数", e);
+            }
+        }
+        return result;
     }
 
     private String optionalString(Object value, String field, String fallback)
@@ -504,7 +556,13 @@ public class JsonTaskRepository implements TaskRepository {
         m.put("subtasks", subtaskArray);
         m.put("tags", new ArrayList<String>(task.getTags()));
         m.put("recurrence", task.getRecurrence().name());
+        m.put("recurrenceInterval", Integer.valueOf(task.getRecurrenceInterval()));
+        m.put("recurrenceWeekdays",
+                new ArrayList<Integer>(task.getRecurrenceWeekdays()));
+        m.put("recurrenceUntil", task.getRecurrenceUntil() == null ? ""
+                : task.getRecurrenceUntil().toString());
         m.put("estimatedMinutes", Integer.valueOf(task.getEstimatedMinutes()));
+        m.put("remindBeforeMinutes", Integer.valueOf(task.getRemindBeforeMinutes()));
         m.put("deleted", Boolean.valueOf(task.isDeleted()));
         m.put("deletedAt", task.getDeletedAt() == null ? "" : task.getDeletedAt().toString());
         m.put("recurrenceParentId", Integer.valueOf(task.getRecurrenceParentId()));
@@ -513,14 +571,17 @@ public class JsonTaskRepository implements TaskRepository {
 
     // ==================== 备份与原子写入 ====================
 
-    private void backupBeforeMigration(byte[] originalBytes) throws IOException {
+    private void backupBeforeMigration(byte[] originalBytes, int fromVersion)
+            throws IOException {
         Files.createDirectories(backupDir);
         String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
                 .format(LocalDateTime.now());
-        Path backup = backupDir.resolve("pre-migration-v1-" + stamp + ".json");
+        Path backup = backupDir.resolve(
+                "pre-migration-v" + fromVersion + "-" + stamp + ".json");
         int suffix = 1;
         while (Files.exists(backup)) {
-            backup = backupDir.resolve("pre-migration-v1-" + stamp + "-" + suffix + ".json");
+            backup = backupDir.resolve("pre-migration-v" + fromVersion + "-"
+                    + stamp + "-" + suffix + ".json");
             suffix++;
         }
         atomicWrite(backup, originalBytes);

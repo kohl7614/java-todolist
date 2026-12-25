@@ -212,7 +212,11 @@ public class TaskCardPanel extends JComponent {
             more.append("<br>预计耗时：").append(task.getEstimatedMinutes()).append(" 分钟");
         }
         if (task.getRecurrence() != todolist.model.Recurrence.NONE) {
-            more.append("<br>重复：").append(task.getRecurrence().getLabel());
+            more.append("<br>重复：").append(task.getRecurrenceRule().describe());
+        }
+        if (task.getRemindBeforeMinutes() > 0) {
+            more.append("<br>提醒：截止前 ").append(task.getRemindBeforeMinutes())
+                    .append(" 分钟");
         }
         if (!task.getSubtasks().isEmpty()) {
             int done = 0;

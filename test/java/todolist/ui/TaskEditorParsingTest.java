@@ -2,9 +2,11 @@ package todolist.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
@@ -60,5 +62,42 @@ class TaskEditorParsingTest {
         String text = TaskEditorDialog.formatSubtaskLines(java.util.Arrays.asList(
                 new Subtask("一", false), new Subtask("二", true)));
         assertEquals("一\n[x] 二", text);
+    }
+
+    @Test
+    void recurrenceIntervalDefaultsToOneAndValidatesItsRange() {
+        assertEquals(1, TaskEditorDialog.parseRecurrenceInterval(""));
+        assertEquals(3, TaskEditorDialog.parseRecurrenceInterval(" 3 "));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRecurrenceInterval("0"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRecurrenceInterval("366"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRecurrenceInterval("abc"));
+    }
+
+    @Test
+    void recurrenceUntilIsOptionalAndMustBeAnIsoDate() {
+        assertNull(TaskEditorDialog.parseRecurrenceUntil(""));
+        assertNull(TaskEditorDialog.parseRecurrenceUntil("  "));
+        assertEquals(LocalDate.of(2026, 12, 31),
+                TaskEditorDialog.parseRecurrenceUntil(" 2026-12-31 "));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRecurrenceUntil("2026/12/31"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRecurrenceUntil("2026-02-30"));
+    }
+
+    @Test
+    void reminderMinutesDefaultToZeroAndAcceptOnlyTheValidatedRange() {
+        assertEquals(0, TaskEditorDialog.parseRemindBeforeMinutes(""));
+        assertEquals(30, TaskEditorDialog.parseRemindBeforeMinutes(" 30 "));
+        assertEquals(10080, TaskEditorDialog.parseRemindBeforeMinutes("10080"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRemindBeforeMinutes("-1"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRemindBeforeMinutes("10081"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TaskEditorDialog.parseRemindBeforeMinutes("abc"));
     }
 }

@@ -37,8 +37,9 @@ public final class EditTaskCommand implements TaskCommand {
                 .dueAt(valid.getDueAt())
                 .subtasks(valid.getSubtasks())
                 .tags(valid.getTags())
-                .recurrence(valid.getRecurrence())
+                .recurrenceRule(valid.getRecurrenceRule())
                 .estimatedMinutes(valid.getEstimatedMinutes())
+                .remindBeforeMinutes(valid.getRemindBeforeMinutes())
                 .build();
         List<Task> next = CommandSupport.copy(tasks);
         next.set(index, updated);

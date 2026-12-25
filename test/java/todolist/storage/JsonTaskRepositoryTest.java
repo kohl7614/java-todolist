@@ -27,6 +27,7 @@ import org.junit.jupiter.api.io.TempDir;
 import todolist.exception.TaskStorageException;
 import todolist.model.Priority;
 import todolist.model.Recurrence;
+import todolist.model.RecurrenceRule;
 import todolist.model.Subtask;
 import todolist.model.Task;
 
@@ -36,7 +37,7 @@ class JsonTaskRepositoryTest {
     Path tempDir;
 
     @Test
-    void roundTripsEveryV2FieldAndWritesVersionTwo() throws Exception {
+    void roundTripsEveryV3FieldAndWritesVersionThree() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         Path backups = tempDir.resolve("backups");
         JsonTaskRepository repository = new JsonTaskRepository(file, backups);
@@ -49,13 +50,19 @@ class JsonTaskRepositoryTest {
         assertEquals(Arrays.asList(first, second), repository.load());
         Map<?, ?> root = (Map<?, ?>) JsonUtil.parse(
                 new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-        assertEquals(Double.valueOf(2), root.get("version"));
+        assertEquals(Double.valueOf(3), root.get("version"));
         assertEquals(2, ((List<?>) root.get("tasks")).size());
+        Map<?, ?> firstMap = (Map<?, ?>) ((List<?>) root.get("tasks")).get(0);
+        assertEquals(Double.valueOf(3), firstMap.get("recurrenceInterval"));
+        assertEquals(Arrays.asList(Double.valueOf(1), Double.valueOf(3)),
+                firstMap.get("recurrenceWeekdays"));
+        assertEquals("2027-01-31", firstMap.get("recurrenceUntil"));
+        assertEquals(Double.valueOf(30), firstMap.get("remindBeforeMinutes"));
         assertFalse(hasTempFile(file.getParent()));
     }
 
     @Test
-    void migratesLegacyFileAfterExactBackupAndBecomesReadableV2() throws Exception {
+    void migratesLegacyFileAfterExactBackupAndBecomesReadableV3() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         Path backups = tempDir.resolve("backups");
         byte[] original = legacyJson().getBytes(StandardCharsets.UTF_8);
@@ -87,16 +94,91 @@ class JsonTaskRepositoryTest {
 
         Map<?, ?> root = (Map<?, ?>) JsonUtil.parse(
                 new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-        assertEquals(Double.valueOf(2), root.get("version"));
+        assertEquals(Double.valueOf(3), root.get("version"));
         assertEquals(loaded, repository.load());
     }
 
     @Test
-    void corruptV2RecordFailsLoudlyAndLeavesFileUntouched() throws Exception {
+    void migratesVersionTwoAfterExactBackupAndWritesAdvancedDefaults() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        Map<String, Object> oldTask = taskMap(1);
+        oldTask.put("dueAt", "2026-12-26T10:00:00");
+        oldTask.put("recurrence", "WEEKLY");
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("version", Integer.valueOf(2));
+        root.put("tasks", Arrays.<Object>asList(oldTask));
+        byte[] original = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups);
+
+        List<Task> loaded = repository.load();
+        assertEquals(1, loaded.size());
+        Task task = loaded.get(0);
+        assertEquals(Recurrence.WEEKLY, task.getRecurrence());
+        assertEquals(RecurrenceRule.simple(Recurrence.WEEKLY), task.getRecurrenceRule());
+        assertEquals(1, task.getRecurrenceInterval());
+        assertTrue(task.getRecurrenceWeekdays().isEmpty());
+        assertNull(task.getRecurrenceUntil());
+        assertEquals(0, task.getRemindBeforeMinutes());
+
+        List<Path> backupFiles = listBackups();
+        assertEquals(1, backupFiles.size());
+        assertTrue(backupFiles.get(0).getFileName().toString().startsWith("pre-migration-v2-"));
+        assertArrayEquals(original, Files.readAllBytes(backupFiles.get(0)));
+
+        Map<?, ?> migrated = (Map<?, ?>) JsonUtil.parse(
+                new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        assertEquals(Double.valueOf(3), migrated.get("version"));
+        Map<?, ?> migratedTask = (Map<?, ?>) ((List<?>) migrated.get("tasks")).get(0);
+        assertEquals(Double.valueOf(1), migratedTask.get("recurrenceInterval"));
+        assertEquals(Arrays.<Object>asList(), migratedTask.get("recurrenceWeekdays"));
+        assertEquals("", migratedTask.get("recurrenceUntil"));
+        assertEquals(Double.valueOf(0), migratedTask.get("remindBeforeMinutes"));
+        assertEquals(loaded, repository.load());
+    }
+
+    @Test
+    void invalidAdvancedV3FieldsFailWithoutTouchingTheFile() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        List<Map<String, Object>> invalidTasks = new ArrayList<Map<String, Object>>();
+
+        Map<String, Object> zeroInterval = v3WeeklyTask();
+        zeroInterval.put("recurrenceInterval", Integer.valueOf(0));
+        invalidTasks.add(zeroInterval);
+
+        Map<String, Object> badWeekday = v3WeeklyTask();
+        badWeekday.put("recurrenceWeekdays", Arrays.<Object>asList(Integer.valueOf(8)));
+        invalidTasks.add(badWeekday);
+
+        Map<String, Object> badUntil = v3WeeklyTask();
+        badUntil.put("recurrenceUntil", "2026-12-20");
+        invalidTasks.add(badUntil);
+
+        Map<String, Object> badReminder = v3WeeklyTask();
+        badReminder.put("remindBeforeMinutes", Integer.valueOf(-1));
+        invalidTasks.add(badReminder);
+
+        for (Map<String, Object> bad : invalidTasks) {
+            Map<String, Object> root = new LinkedHashMap<String, Object>();
+            root.put("version", Integer.valueOf(3));
+            root.put("tasks", Arrays.<Object>asList(bad));
+            byte[] bytes = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+            Files.write(file, bytes);
+            assertThrows(TaskStorageException.class,
+                    () -> new JsonTaskRepository(file, backups).load());
+            assertArrayEquals(bytes, Files.readAllBytes(file));
+            assertFalse(Files.exists(backups));
+        }
+    }
+
+    @Test
+    void corruptV3RecordFailsLoudlyAndLeavesFileUntouched() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         Path backups = tempDir.resolve("backups");
         Map<String, Object> root = new LinkedHashMap<String, Object>();
-        root.put("version", Integer.valueOf(2));
+        root.put("version", Integer.valueOf(3));
         List<Object> tasks = new ArrayList<Object>();
         tasks.add(taskMap(1));
         Map<String, Object> broken = taskMap(2);
@@ -109,6 +191,25 @@ class JsonTaskRepositoryTest {
         TaskStorageException error = assertThrows(TaskStorageException.class,
                 () -> new JsonTaskRepository(file, backups).load());
         assertTrue(error.getMessage().contains("第 2 条"), error.getMessage());
+        assertArrayEquals(original, Files.readAllBytes(file));
+        assertFalse(Files.exists(backups));
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
+    @Test
+    void corruptV2RecordFailsBeforeMigrationBackupOrRewrite() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        Map<String, Object> broken = taskMap(1);
+        broken.put("priority", "NOT_A_PRIORITY");
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("version", Integer.valueOf(2));
+        root.put("tasks", Arrays.<Object>asList(broken));
+        byte[] original = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+
+        assertThrows(TaskStorageException.class,
+                () -> new JsonTaskRepository(file, backups).load());
         assertArrayEquals(original, Files.readAllBytes(file));
         assertFalse(Files.exists(backups));
         assertFalse(hasTempFile(file.getParent()));
@@ -129,7 +230,7 @@ class JsonTaskRepositoryTest {
     }
 
     @Test
-    void v2ModelInvariantsAreEnforcedOnLoadWithoutTouchingTheFile() throws Exception {
+    void v3ModelInvariantsAreEnforcedOnLoadWithoutTouchingTheFile() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         Path backups = tempDir.resolve("backups");
         List<Map<String, Object>> invalidTasks = new ArrayList<Map<String, Object>>();
@@ -157,7 +258,7 @@ class JsonTaskRepositoryTest {
 
         for (Map<String, Object> bad : invalidTasks) {
             Map<String, Object> root = new LinkedHashMap<String, Object>();
-            root.put("version", Integer.valueOf(2));
+            root.put("version", Integer.valueOf(3));
             root.put("tasks", Arrays.<Object>asList(bad));
             byte[] bytes = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
             Files.write(file, bytes);
@@ -214,11 +315,11 @@ class JsonTaskRepositoryTest {
         assertArrayEquals(original, Files.readAllBytes(file));
         assertFalse(Files.exists(tempDir.resolve("backups")));
 
-        Path bad = tempDir.resolve("bad-v2.json");
+        Path bad = tempDir.resolve("bad-v3.json");
         Map<String, Object> wrong = taskMap(1);
         wrong.put("estimatedMinutes", Integer.valueOf(99999));
         Map<String, Object> root = new LinkedHashMap<String, Object>();
-        root.put("version", Integer.valueOf(2));
+        root.put("version", Integer.valueOf(3));
         root.put("tasks", Arrays.<Object>asList(wrong));
         byte[] badBytes = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
         Files.write(bad, badBytes);
@@ -248,7 +349,7 @@ class JsonTaskRepositoryTest {
     }
 
     @Test
-    void overwriteWithWritesV2AtomicallyWithoutCreatingAnotherBackup() throws Exception {
+    void overwriteWithWritesV3AtomicallyWithoutCreatingAnotherBackup() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         Path backups = tempDir.resolve("backups");
         JsonTaskRepository repository = new JsonTaskRepository(file, backups);
@@ -276,7 +377,9 @@ class JsonTaskRepositoryTest {
                 .createdAt(LocalDateTime.of(2026, 12, 20, 8, 0))
                 .subtasks(Arrays.asList(new Subtask("看例题", true), new Subtask("做习题", false)))
                 .tags(Arrays.asList("学习", "exam"))
-                .recurrence(Recurrence.WEEKLY)
+                .recurrenceRule(RecurrenceRule.of(Recurrence.WEEKLY, 3,
+                        Arrays.asList(1, 3), LocalDate.of(2027, 1, 31)))
+                .remindBeforeMinutes(30)
                 .estimatedMinutes(45)
                 .build();
     }
@@ -342,6 +445,17 @@ class JsonTaskRepositoryTest {
         m.put("completed", Boolean.FALSE);
         m.put("createdAt", "2026-12-25T10:00:00");
         m.put("recurrence", "NONE");
+        return m;
+    }
+
+    private Map<String, Object> v3WeeklyTask() {
+        Map<String, Object> m = taskMap(1);
+        m.put("dueAt", "2026-12-26T10:00:00");
+        m.put("recurrence", "WEEKLY");
+        m.put("recurrenceInterval", Integer.valueOf(1));
+        m.put("recurrenceWeekdays", new ArrayList<Object>());
+        m.put("recurrenceUntil", "");
+        m.put("remindBeforeMinutes", Integer.valueOf(0));
         return m;
     }
 

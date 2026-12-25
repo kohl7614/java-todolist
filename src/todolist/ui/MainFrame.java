@@ -56,6 +56,7 @@ import todolist.model.Task;
 import todolist.reminder.Reminder;
 import todolist.reminder.ReminderMonitor;
 import todolist.reminder.ReminderNotifier;
+import todolist.reminder.ReminderSnoozeHandler;
 import todolist.service.FocusPlanner;
 import todolist.service.TaskChangeListener;
 import todolist.service.TaskChangeSet;
@@ -73,7 +74,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
 
     private final TaskService service;
     private final ReminderMonitor reminderMonitor;
-    private final ReminderNotifier reminderNotifier = new SwingReminderNotifier();
+    private final ReminderNotifier reminderNotifier;
     private final NaturalLanguageParser quickParser;
 
     private TaskListPanel taskListPanel;
@@ -122,6 +123,13 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     public MainFrame(TaskService service, ReminderMonitor reminderMonitor) {
         this.service = service;
         this.reminderMonitor = reminderMonitor == null ? new ReminderMonitor() : reminderMonitor;
+        this.reminderNotifier = new SwingReminderNotifier(new ReminderSnoozeHandler() {
+            @Override
+            public void onSnooze(Reminder reminder, int minutes) {
+                MainFrame.this.reminderMonitor.snooze(reminder, minutes,
+                        LocalDateTime.now(service.getClock()));
+            }
+        });
         this.quickParser = new NaturalLanguageParser(service.getClock());
         setTitle("To-Do List 任务清单管理系统");
         setSize(1120, 740);
@@ -311,7 +319,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.3");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.4");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
