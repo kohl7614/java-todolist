@@ -26,6 +26,7 @@ import todolist.service.TaskService;
 import todolist.storage.BackupService;
 import todolist.storage.InMemoryTaskRepository;
 import todolist.storage.JsonTaskRepository;
+import todolist.ui.AgentDialog;
 import todolist.ui.DataCenterDialog;
 import todolist.ui.MainFrame;
 import todolist.ui.FocusDialog;
@@ -255,6 +256,26 @@ public class ScreenshotTool {
             }
         });
         Thread.sleep(100);
+
+        final AgentDialog[] agentBox = new AgentDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                agentBox[0] = new AgentDialog(frame, service);
+                agentBox[0].setModal(false);
+                agentBox[0].showPlanForScreenshot("把逾期任务推迟到明天");
+                agentBox[0].setVisible(true);
+            }
+        });
+        Thread.sleep(500);
+        capture(agentBox[0], outDir + "/13_任务管家.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                agentBox[0].dispose();
+            }
+        });
+        Thread.sleep(150);
 
         edt(new Runnable() {
             @Override

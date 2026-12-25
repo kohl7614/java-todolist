@@ -190,6 +190,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         navTodo = new NavButton("待办事项", Icon.CIRCLE);
         navDone = new NavButton("已完成", Icon.CHECK);
         navToday = new NavButton("今日聚焦", Icon.TODAY);
+        NavButton agentNav = new NavButton("任务管家 Agent", Icon.SPARK);
         navQuadrants = new NavButton("四象限", Icon.GRID);
         navStats = new NavButton("统计分析", Icon.BARS);
         navTrash = new NavButton("回收站", Icon.TRASH);
@@ -225,6 +226,12 @@ public class MainFrame extends JFrame implements TaskChangeListener {
                         "今天没有到期任务，享受一下吧！", FocusPlanner.comparator(now));
             }
         });
+        addNavAction(agentNav, new Runnable() {
+            @Override
+            public void run() {
+                new AgentDialog(MainFrame.this, service).setVisible(true);
+            }
+        });
         addNavAction(navQuadrants, new Runnable() {
             @Override
             public void run() {
@@ -251,6 +258,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         sidebar.add(navTodo);
         sidebar.add(navDone);
         sidebar.add(navToday);
+        sidebar.add(agentNav);
         sidebar.add(navQuadrants);
         sidebar.add(navStats);
         sidebar.add(navTrash);
@@ -303,7 +311,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.2");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.3");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -1272,7 +1280,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     // ==================== 自绘导航按钮 ====================
 
     private enum Icon {
-        LIST, CIRCLE, CHECK, BARS, DOT, TODAY, GRID, TRASH
+        LIST, CIRCLE, CHECK, BARS, DOT, TODAY, SPARK, GRID, TRASH
     }
 
     private class NavButton extends JComponent {
@@ -1385,6 +1393,12 @@ public class MainFrame extends JFrame implements TaskChangeListener {
                 case TODAY:
                     g2.drawOval(x + 2, cy - 6, 12, 12);
                     g2.fillOval(x + 5, cy - 3, 6, 6);
+                    break;
+                case SPARK:
+                    g2.drawLine(x + 7, cy - 8, x + 7, cy + 8);
+                    g2.drawLine(x, cy, x + 14, cy);
+                    g2.drawLine(x + 3, cy - 4, x + 11, cy + 4);
+                    g2.drawLine(x + 3, cy + 4, x + 11, cy - 4);
                     break;
                 case GRID:
                     g2.drawRect(x + 1, cy - 7, 5, 5);
