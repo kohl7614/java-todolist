@@ -14,7 +14,7 @@ import todolist.model.Task;
 public final class TaskChangeSet {
 
     public enum Origin {
-        USER, UNDO, REDO
+        USER, UNDO, REDO, RELOAD
     }
 
     private final int revision;

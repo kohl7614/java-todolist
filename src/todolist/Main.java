@@ -1,7 +1,9 @@
 package todolist;
 
 import java.awt.Toolkit;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.prefs.Preferences;
 
 import javax.swing.SwingUtilities;
@@ -10,6 +12,8 @@ import javax.swing.UIManager;
 import todolist.exception.TaskStorageException;
 import todolist.service.TaskService;
 import todolist.storage.InMemoryTaskRepository;
+import todolist.storage.BackupEntry;
+import todolist.storage.BackupService;
 import todolist.storage.JsonTaskRepository;
 import todolist.ui.MainFrame;
 import todolist.ui.Theme;
@@ -64,14 +68,19 @@ public class Main {
      * 并通过错误对话框告知用户原因（异常处理 + 容错设计）。
      */
     private static TaskService createService() {
+        Path dataFile = Paths.get(System.getProperty("user.home"),
+                ".easytodo", "tasks.json");
+        final JsonTaskRepository repository = new JsonTaskRepository(dataFile);
         try {
-            JsonTaskRepository repo = new JsonTaskRepository(
-                    Paths.get(System.getProperty("user.home"), ".easytodo", "tasks.json"));
-            return new TaskService(repo);
+            return new TaskService(repository);
         } catch (TaskStorageException e) {
+            TaskService recovered = recoverFromBackup(repository, e);
+            if (recovered != null) {
+                return recovered;
+            }
             javax.swing.JOptionPane.showMessageDialog(null,
                     "数据文件加载失败，本次将以内存模式运行：修改不会写入磁盘，"
-                            + "重启后会丢失。原数据文件没有被覆盖。\n原因：" + e.getMessage(),
+                            + "重启后会丢失。\n原因：" + e.getMessage(),
                     "存储警告", javax.swing.JOptionPane.WARNING_MESSAGE);
             try {
                 return new TaskService(new InMemoryTaskRepository());
@@ -79,6 +88,101 @@ public class Main {
                 // 内存仓库不会抛出该异常，这里仅为编译通过
                 throw new IllegalStateException(impossible);
             }
+        }
+    }
+
+    /** 启动恢复与 Swing 弹窗之间的测试缝隙；界面上仍由默认实现展示确认/结果。 */
+    interface RecoveryPrompt {
+        boolean confirmRestore(BackupEntry backup, String originalError);
+
+        void showRestored(int count);
+
+        void showRestoreFailed(String message);
+
+        void showLoadAfterRestoreFailed(String message);
+    }
+
+    private static final class SwingRecoveryPrompt implements RecoveryPrompt {
+        @Override
+        public boolean confirmRestore(BackupEntry backup, String originalError) {
+            int answer = javax.swing.JOptionPane.showConfirmDialog(null,
+                    "数据文件无法读取：\n" + originalError
+                            + "\n\n发现可用的最近备份：\n" + backup.describe()
+                            + "\n" + backup.getPath()
+                            + "\n\n是否从该备份恢复？\n"
+                            + "（恢复前会把当前文件另存为 pre-restore 快照。）",
+                    "数据文件损坏", javax.swing.JOptionPane.YES_NO_OPTION,
+                    javax.swing.JOptionPane.WARNING_MESSAGE);
+            return answer == javax.swing.JOptionPane.YES_OPTION;
+        }
+
+        @Override
+        public void showRestored(int count) {
+            javax.swing.JOptionPane.showMessageDialog(null,
+                    "已从备份恢复 " + count + " 项任务。", "恢复完成",
+                    javax.swing.JOptionPane.INFORMATION_MESSAGE);
+        }
+
+        @Override
+        public void showRestoreFailed(String message) {
+            javax.swing.JOptionPane.showMessageDialog(null,
+                    "从备份恢复失败：\n" + message
+                            + "\n\n仍可进入不落盘的内存模式。",
+                    "恢复失败", javax.swing.JOptionPane.WARNING_MESSAGE);
+        }
+
+        @Override
+        public void showLoadAfterRestoreFailed(String message) {
+            javax.swing.JOptionPane.showMessageDialog(null,
+                    "备份内容已写入主数据文件，但随后重新载入仍然失败：\n"
+                            + message
+                            + "\n\n本次将使用不落盘的内存模式；刚恢复的数据文件不会被覆盖。",
+                    "恢复后载入失败", javax.swing.JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private static TaskService recoverFromBackup(JsonTaskRepository repository,
+                                                  TaskStorageException original) {
+        return recoverFromBackup(repository, original, new SwingRecoveryPrompt());
+    }
+
+    static TaskService recoverFromBackup(JsonTaskRepository repository,
+                                          TaskStorageException original,
+                                          RecoveryPrompt prompt) {
+        BackupService backups = new BackupService(repository);
+        BackupEntry latestValid;
+        try {
+            latestValid = backups.latestValidBackup();
+        } catch (TaskStorageException listError) {
+            return null;
+        }
+        if (latestValid == null) {
+            return null;
+        }
+        if (!prompt.confirmRestore(latestValid, original.getMessage())) {
+            return null;
+        }
+        try {
+            int count = backups.restore(latestValid);
+            try {
+                TaskService restored = new TaskService(repository);
+                prompt.showRestored(count);
+                return restored;
+            } catch (TaskStorageException afterRestore) {
+                prompt.showLoadAfterRestoreFailed(afterRestore.getMessage());
+                return newMemoryService();
+            }
+        } catch (TaskStorageException restoreError) {
+            prompt.showRestoreFailed(restoreError.getMessage());
+            return null;
+        }
+    }
+
+    private static TaskService newMemoryService() {
+        try {
+            return new TaskService(new InMemoryTaskRepository());
+        } catch (TaskStorageException impossible) {
+            throw new IllegalStateException(impossible);
         }
     }
 }

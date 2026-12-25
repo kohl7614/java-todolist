@@ -262,26 +262,51 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         }
 
         sidebar.add(Box.createVerticalGlue());
-        PillButton themeButton = new PillButton(Theme.isDark() ? "☀ 切换到浅色" : "☾ 切换到深色",
+        JPanel footerButtons = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 0));
+        footerButtons.setOpaque(false);
+        footerButtons.setAlignmentX(Component.CENTER_ALIGNMENT);
+        footerButtons.setMaximumSize(new Dimension(200, 34));
+        PillButton themeButton = new PillButton(Theme.isDark() ? "☀ 浅色" : "☾ 深色",
                 false);
-        themeButton.setAlignmentX(Component.CENTER_ALIGNMENT);
-        themeButton.setPreferredSize(new Dimension(166, 32));
-        themeButton.setMaximumSize(new Dimension(166, 32));
-        themeButton.setToolTipText("快捷键：" + shortcutLabel('D') + " · 当前会重建主窗口");
+        themeButton.setPreferredSize(new Dimension(82, 30));
+        themeButton.setToolTipText("切换主题，快捷键：" + shortcutLabel('D'));
         themeButton.onClick(new Runnable() {
             @Override
             public void run() {
                 toggleTheme();
             }
         });
-        sidebar.add(themeButton);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.0");
+        PillButton dataButton = new PillButton("▤ 备份", false);
+        dataButton.setPreferredSize(new Dimension(82, 30));
+        dataButton.setToolTipText("数据与备份：恢复、导入、导出");
+        dataButton.onClick(new Runnable() {
+            @Override
+            public void run() {
+                openDataCenter();
+            }
+        });
+        footerButtons.add(themeButton);
+        footerButtons.add(dataButton);
+        sidebar.add(footerButtons);
+        JLabel ver = new JLabel("  Java 课程设计 · v2.1");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
         ver.setBorder(BorderFactory.createEmptyBorder(6, 0, 10, 0));
         sidebar.add(ver);
         getContentPane().add(sidebar, BorderLayout.WEST);
+    }
+
+    private void openDataCenter() {
+        todolist.storage.BackupService backups = service.getBackupService();
+        if (backups == null) {
+            JOptionPane.showMessageDialog(this,
+                    "当前数据源是内存模式，没有可用的文件备份。\n"
+                            + "请确认数据文件路径可写后重启应用。",
+                    "数据与备份", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        new DataCenterDialog(this, service, backups).setVisible(true);
     }
 
     private static final class CategoryFilterAdapter extends TaskFilter {
