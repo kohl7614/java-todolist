@@ -32,7 +32,7 @@ import todolist.exception.TaskValidationException;
 import todolist.service.TaskService;
 
 /**
- * 任务管家 Agent 对话框：输入一句整理指令 → 预览计划 → 用户确认执行。
+ * 规则快捷指令（旧版离线 Agent）对话框：输入一句整理指令 → 预览计划 → 用户确认执行。
  * 计划生成是只读的；执行中只有“执行计划”按钮会调用 TaskService 批量 API。
  */
 public class AgentDialog extends JDialog {
@@ -77,7 +77,7 @@ public class AgentDialog extends JDialog {
     private int llmSettingsVersion;
 
     public AgentDialog(Window owner, TaskService service) {
-        super(owner, "任务管家 Agent", ModalityType.APPLICATION_MODAL);
+        super(owner, "规则快捷指令", ModalityType.APPLICATION_MODAL);
         this.service = service;
         this.agent = new TaskAgent(service);
         setSize(720, 600);
@@ -97,11 +97,11 @@ public class AgentDialog extends JDialog {
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.LINE),
                 BorderFactory.createEmptyBorder(18, 22, 13, 22)));
-        JLabel title = new JLabel("✦ 任务管家 Agent");
+        JLabel title = new JLabel("✦ 规则快捷指令");
         title.setFont(Theme.font(Font.BOLD, 20));
         title.setForeground(Theme.TEXT_MAIN);
         header.add(title, BorderLayout.NORTH);
-        JLabel subtitle = new JLabel("默认离线规则 · 先计划、再确认、可撤销");
+        JLabel subtitle = new JLabel("离线规则引擎 · 先计划、再确认、可撤销");
         subtitle.setFont(Theme.font(Font.PLAIN, 12));
         subtitle.setForeground(Theme.TEXT_SUB);
         header.add(subtitle, BorderLayout.SOUTH);

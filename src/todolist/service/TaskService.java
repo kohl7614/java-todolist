@@ -367,6 +367,25 @@ public class TaskService {
     }
 
     /**
+     * 原子批量新增（例如思考任务规划 Agent 确认后的步骤）。全部 AddTaskCommand
+     * 包在一条 BatchCommand 中：只产生一条撤销历史；任一任务校验失败时整批不变。
+     */
+    public int addTasks(List<TaskDetails> detailsList, String description)
+            throws TaskValidationException {
+        if (detailsList == null || detailsList.isEmpty()) {
+            return 0;
+        }
+        List<TaskCommand> commands = new ArrayList<TaskCommand>();
+        for (TaskDetails details : detailsList) {
+            commands.add(new AddTaskCommand(details));
+        }
+        String label = description == null || description.trim().isEmpty()
+                ? "AI 拆解并添加 " + detailsList.size() + " 条待办" : description;
+        execute(new BatchCommand(commands, label));
+        return detailsList.size();
+    }
+
+    /**
      * 兼容原界面的新建入口。LocalDate 语义仍是截止日当天 23:59。
      */
     public Task addTask(String title, String note, todolist.model.Priority priority,

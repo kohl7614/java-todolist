@@ -1,4 +1,4 @@
-# To-Do List 任务清单管理系统（EasyToDo v2.5）
+# To-Do List 任务清单管理系统（EasyToDo v2.6）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
@@ -9,6 +9,8 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 Agent：把一句整理指令变成可确认的计划，再通过批量内核执行。v2.4 增加高级重复规则
 （每 N 天/周/月/年、星期与重复截止日期）和提醒 2.0（提前提醒、稍后提醒、跨重启去重）。
 v2.5 增加专注历史与周复盘、键盘/读屏无障碍，以及默认关闭的可选联网 LLM 改写。
+v2.6 新增「思考任务规划 Agent」：配置 OpenAI 兼容模型后，输入一个目标即可拆解步骤、
+估时并排期，确认后批量写入待办。
 
 ## 功能概览
 
@@ -19,7 +21,7 @@ v2.5 增加专注历史与周复盘、键盘/读屏无障碍，以及默认关�
 | 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站、周复盘 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
 | 可靠 | v3 JSON、v1/v2 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
-| 智能 | 一句话规则解析、离线任务管家 Agent（计划→确认→执行）、今日优先评分、专注计时、可选联网改写（默认关闭） |
+| 智能 | 思考任务规划 Agent（模型拆解/估时/排期→确认→待办）、一句话规则解析、离线规则快捷指令、今日优先评分、专注计时 |
 | 体验 | 深色主题、快捷键、键盘/读屏无障碍、撤销提示条、提前/稍后提醒、批量选择与一条撤销 |
 
 ## 快速开始
@@ -31,7 +33,7 @@ v2.5 增加专注历史与周复盘、键盘/读屏无障碍，以及默认关�
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.5.0.jar
+java -jar target/easytodo-2.6.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
@@ -134,15 +136,48 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 - **失败保护**：任一目标校验失败（例如超标签上限、给重复任务清截止时间）时整批不变、
   选择保留并显示错误；成功后才清空选择并显示 5 秒撤销提示条。
 
-## 任务管家 Agent
+## 思考任务规划 Agent（v2.6）
 
-侧栏「任务管家 Agent」打开**离线规则 Agent**。默认不联网、不调用大模型、不需要 API key：
+侧栏「任务规划 Agent」打开**思考任务规划 Agent**：输入一个目标，由用户配置的 OpenAI
+兼容模型拆解为可执行步骤、估算耗时并规划时间块，确认后批量写入待办。
 
-> **它是带思考能力的大模型吗？不是。** 内置 Agent 是本地、确定性的规则引擎，
-> 不会自主思考、不调用任何模型。下面「可选联网增强」只有在用户手动配置后才把
-> 用户这一句输入发给外部 OpenAI 兼容模型，把话改写成有限句型的候选指令；
-> 它仍要经过离线 `TaskAgent.propose` 校验、显示计划并由用户确认后才会执行。
-> 若所配置的外部模型自身支持推理，那是外部服务的能力，不是 EasyToDo 内置的思考 Agent。
+> **思考能力来自你配置的外部模型。** EasyToDo 不自带或托管模型；默认未配置时不会发出
+> 任何网络请求。点击「模型设置…」启用并填写 OpenAI 兼容 chat/completions 的完整 URL、
+> 模型名与 API Key 后，才会在「生成拆解」时把目标发给该服务。支持普通对话模型或支持
+> 思考的模型（例如 `deepseek-reasoner` 等，推理能力与计费由所选服务决定）。
+
+### 使用流程
+
+1. **模型设置…**：启用并填写 endpoint、模型名、API Key（保存在本机 Java Preferences，
+   明文未加密，不写日志）。
+2. **输入一个目标**，例如 `两周内完成 Java 课程设计报告`；可选填写补充要求，例如
+   `本周日截止；每天最多 2 小时`。点击示例可快速填入目标。
+3. **生成拆解**：程序在后台（SwingWorker）调用模型。模型返回 JSON 后，本地校验、
+   排序并显示可读预览：规划思路、每步标题/说明、优先级、分类、时间块与预计分钟数、总时长。
+4. **添加到待办**：只有点击这个按钮才会修改任务；整批步骤用一条 `TaskService.addTasks`
+   原子写入，只产生一条撤销记录。每步创建一条待办：`dueAt` 为时间块的**结束时刻**，
+   `estimatedMinutes` 为步骤估时，统一标签 `#ai计划`，备注写入原目标、建议时段和完成标准。
+
+- **硬校验**：2–12 步；每步 10–480 分钟；标题/备注/标签继续通过 `TaskValidator`；
+  所有时间必须在当前时刻之后、未来 60 天内；按 `dueAt` 排序后，后一步开始时刻
+  不得早于前一步结束（时间块不得重叠）。坏 JSON、少步数、过去时间、重叠、超长标题
+  都会拒绝并显示原因，不静默猜测、不写任何任务。
+- **预览安全**：预览是只读的。输入或补充要求一有修改就使旧预览失效；生成期间改过
+  输入/设置后，返回的旧结果会被丢弃（即使改回原文本）。没有配置模型时点击生成，
+  只显示设置指引，**不会发网络请求**。
+- **网络与隐私**：发送给模型的只有你的目标、补充要求与当前本地日期时间（用于排期）；
+  不发送已有任务列表、任务标题、备注、标签、专注历史或提醒状态。不展示也不索要隐藏
+  思维链。网络失败、超时、HTTP/JSON 错误或模型返回不合法时，任务保持不变，可重试。
+- **统一标签**：生成的待办都带 `#ai计划`，便于筛选与批量管理；在主窗口可一次撤销整批。
+- **旧版离线快捷指令**：窗口右上「规则快捷指令…」打开 v2.3–v2.5 的规则引擎 `TaskAgent`
+  （延期/完成/删除/标签/优先级/今日建议）。它默认离线；旧窗口的「可选联网增强」和
+  「联网设置…」仍保留，原样只把这一句指令改写成有限句型，再由离线规则校验和确认。
+  这条旧改写流程不属于新的思考任务规划流程。
+
+### 旧版规则快捷指令（离线 Agent）
+
+点击「思考任务规划 Agent」窗口右上角的「规则快捷指令…」进入。它是本地、确定性的
+`TaskAgent` 规则引擎，默认不联网、不调用大模型、不需要 API key：
 
 - **先计划再确认**：输入一句整理指令 → 「生成计划」只读分析 → 预览目标与任务标题 →
   点「执行计划」才修改数据；
@@ -158,13 +193,14 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
   缺少时间/优先级/标签或没有匹配任务时，计划不可执行并给出原因；
 - **范围**：一次只做一种操作，固定规则即可解释；不是通用聊天 AI，也不会自动在后台执行。
 
-### 可选联网增强（默认关闭）
+### 旧版可选联网改写（默认关闭，仅旧窗口使用）
 
-Agent 底部有「联网设置…」按钮和状态文字。默认关闭，此时**不会发出网络请求**。
+旧窗口底部有「联网设置…」和状态文字。默认关闭，此时**不会发出网络请求**。它与 v2.6
+思考任务规划共用同一份 `LlmSettings` 配置。
 
 - 开启需填写 OpenAI 兼容 chat/completions 的完整 URL、模型名与 API Key；设置保存在本机
   Java Preferences（API Key 明文，不加密，也不写日志或任务数据）。
-- 只有启用并填写完整、离线规则无法生成可执行计划时，才会把**用户输入的指令这一句话**
+- 只有启用并填写完整、旧离线规则无法生成可执行计划时，才会把**用户输入的指令这一句话**
   发送到所配置服务；不发送任务列表、任务标题或备注。
 - 服务只返回一句候选指令，必须再次经过 `TaskAgent.propose` 离线解析；仍由用户确认并点
   「执行计划」才会修改任务。网络/HTTP/JSON/空回复失败都显示原因并保留离线结果，不自动重试。
@@ -239,11 +275,11 @@ src/todolist/
 ├── storage/                   TaskRepository 接口、JsonTaskRepository v3、BackupService/BackupEntry、
 │                              InMemory、JsonUtil、FocusHistoryStore
 ├── smart/                     NaturalLanguageParser、ParsedInput、FocusTimer
-├── agent/                     TaskAgent（离线规则计划器/执行入口）、LlmSettings、LlmCommandClient
+├── agent/                     TaskAgent（离线规则）、LlmTaskPlanner、TaskBreakdown、LlmSettings、LlmCommandClient
 ├── reminder/                  ReminderMonitor、ReminderStateStore、ReminderNotifier/SnoozeHandler
 └── ui/                        Swing 外壳：MainFrame、TaskCardPanel、TaskEditorDialog、
                                QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、
-                               DataCenterDialog、AgentDialog、WeeklyReviewDialog、Theme 等
+                               DataCenterDialog、AgentDialog、WeeklyReviewDialog、TaskPlannerDialog、Theme 等
 
 test/java/                     JUnit 5 测试（Maven 的 testSourceDirectory）
 devtools/src/todolist/tools/   开发辅助：ClickCheck、ScreenshotTool、DemoRecorder（不进入正式 jar）
@@ -258,8 +294,8 @@ before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新
 ## 测试与开发工具
 
 ```bash
-mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.5.0.jar，Main-Class: todolist.Main
+mvn test                 # JUnit 5：当前 184 条；模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
+mvn package              # 产出 target/easytodo-2.6.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -295,9 +331,12 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - [v2.4 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.4-recurrence-reminders.md)
 - [v2.5 专注历史、无障碍与可选 LLM 设计](docs/superpowers/specs/2026-12-25-easytodo-v2.5-focus-access-llm-design.md)
 - [v2.5 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.5-focus-access-llm.md)
+- [v2.6 思考任务规划设计](docs/superpowers/specs/2026-12-25-easytodo-v2.6-thinking-task-planner-design.md)
+- [v2.6 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.6-thinking-task-planner.md)
 - [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
 - [标签筛选截图](docs/screenshots/11_标签筛选.png) · [批量操作截图](docs/screenshots/12_批量操作.png)
-- [任务管家 Agent 截图](docs/screenshots/13_任务管家.png)
+- [思考任务规划 Agent 截图](docs/screenshots/16_任务规划.png)
+- [规则快捷指令（旧版离线）截图](docs/screenshots/13_任务管家.png)
 - [高级重复与提醒截图](docs/screenshots/14_高级重复与提醒.png)
 - [周复盘截图](docs/screenshots/15_周复盘.png)
 - `docs/screenshots/`：各视图运行截图
@@ -309,8 +348,11 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - 提醒仅在应用前台运行且 Swing 定时器检查到点时弹出非模态弹窗，没有系统级推送；
   去重与稍后提醒状态跨重启保存，但提醒状态文件缺失/损坏时按空状态开始（仍可提醒）；
 - 重复截止日期只精确到日；每周多选按“当前截止日所在周为第 0 周”的锚定周计算；
-- 默认规则解析不联网、不调用大模型；只有用户手动启用联网增强且离线 plan 不可执行时，
-  才把该句输入发送到所配置服务；不理解的文字会留在标题里；
+- 思考任务规划 Agent 需要用户手动配置外部 OpenAI 兼容模型；会把目标、补充要求与当前
+  时间发送到该服务，不发送已有任务数据。模型准确度与推理能力由所选服务决定；
+  生成的步骤仍须预览、确认后才会写入，不能保证拆解一定完美。
+- 离线规则快捷指令不联网、不调用大模型；不理解的文字会留在标题里。旧窗口的可选
+  联网改写默认关闭，启用且离线 plan 不可执行时才会把该句输入发送到所配置服务；
 - 不提供云同步、账号、数据库或多端访问；
 - 计时结束只提醒，不会自动替你勾选任何任务；只有完整完成计时会写入专注历史，
   重置或直接关闭不记录。专注历史/提醒状态是独立小文件，不参与任务数据备份；损坏时
@@ -326,7 +368,10 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
   暂不提供命名的可保存筛选视图。
 - 批量改截止时间使用一句话解析（没有图形日历选择器），也不支持批量改标题、备注、
   子任务、分类或重复规则。
-- 离线任务管家 Agent 只覆盖 README 列出的有限中文句型，不是通用自然语言理解；
+- 离线规则快捷指令只覆盖 README 列出的有限中文句型，不是通用自然语言理解；
   一次只能执行一种操作、一个选择器，不支持语音，也不在后台自动运行。
-  需要更灵活的中文表达时，可选联网增强（默认关闭）仍只能生成候选指令，
-  不能跳过离线计划与用户确认；开启后该句输入会离开本机。
+- 思考任务规划每次最多 12 步、单步 10–480 分钟（提示词建议 2–10 步、10–180 分钟）；
+  只规划 `dueAt` 时间块并在备注记录开始时刻，不是日历占用/空闲时间识别，也不自动
+  创建重复任务或提醒。模型可能出错，预览时请检查；可在写入前改输入重生成。
+- 思考规划的模型调用是同步 HTTP 的后台 SwingWorker，最长等待约 60 秒，无自动重试/取消；
+  关闭窗口后该次结果不再使用。
