@@ -10,6 +10,8 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 import todolist.exception.TaskStorageException;
+import todolist.reminder.ReminderMonitor;
+import todolist.reminder.ReminderStateStore;
 import todolist.service.TaskService;
 import todolist.storage.InMemoryTaskRepository;
 import todolist.storage.BackupEntry;
@@ -45,7 +47,7 @@ public class Main {
                         service.shutdown();
                     }
                 }));
-                new MainFrame(service).setVisible(true);
+                new MainFrame(service, createReminderMonitor()).setVisible(true);
             }
         });
     }
@@ -89,6 +91,12 @@ public class Main {
                 throw new IllegalStateException(impossible);
             }
         }
+    }
+
+    private static ReminderMonitor createReminderMonitor() {
+        Path stateFile = Paths.get(System.getProperty("user.home"),
+                ".easytodo", "reminder-state.json");
+        return new ReminderMonitor(ReminderStateStore.open(stateFile));
     }
 
     /** 启动恢复与 Swing 弹窗之间的测试缝隙；界面上仍由默认实现展示确认/结果。 */

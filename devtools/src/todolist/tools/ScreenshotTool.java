@@ -225,6 +225,28 @@ public class ScreenshotTool {
         });
         Thread.sleep(150);
 
+        final TaskEditorDialog[] advancedBox = new TaskEditorDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                TaskEditorDialog dialog = new TaskEditorDialog(frame, service, null);
+                dialog.setModal(false);
+                dialog.showAdvancedRecurrenceForScreenshot("力量训练", Recurrence.WEEKLY,
+                        2, Arrays.asList(1, 3, 5), "2027-01-31", 30);
+                dialog.setVisible(true);
+                advancedBox[0] = dialog;
+            }
+        });
+        Thread.sleep(500);
+        capture(advancedBox[0], outDir + "/14_高级重复与提醒.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                advancedBox[0].dispose();
+            }
+        });
+        Thread.sleep(150);
+
         edt(new Runnable() {
             @Override
             public void run() {

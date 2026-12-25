@@ -141,7 +141,7 @@ public class BackupService {
     }
 
     /**
-     * 只读导入 v1/v2 JSON 并全量替换；写入前自动生成 pre-import 快照。
+     * 只读导入 v1/v2/v3 JSON 并全量替换；写入前自动生成 pre-import 快照。
      */
     public int importData(Path source) throws TaskStorageException {
         if (source == null || !Files.isRegularFile(source)) {
@@ -181,7 +181,7 @@ public class BackupService {
         if (name.startsWith("daily-tasks-")) {
             return BackupEntry.Kind.DAILY;
         }
-        if (name.startsWith("pre-migration-v1-")) {
+        if (name.matches("pre-migration-v\\d+-.*")) {
             return BackupEntry.Kind.PRE_MIGRATION;
         }
         if (name.startsWith("manual-tasks-")) {

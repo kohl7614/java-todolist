@@ -38,14 +38,15 @@ import javax.swing.JTextField;
 import todolist.exception.TaskException;
 import todolist.model.Priority;
 import todolist.model.Recurrence;
+import todolist.model.RecurrenceRule;
 import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.model.TaskDetails;
 import todolist.service.TaskService;
 
 /**
- * 新建/编辑任务对话框，覆盖 v2 全部可编辑内容：截止时刻、标签、
- * 重复规则、预计耗时与子任务（每行一个，[x] 表示已完成）。
+ * 新建/编辑任务对话框，覆盖 v3 全部可编辑内容：截止时刻、标签、
+ * 高级重复规则、提前提醒、预计耗时与子任务（每行一个，[x] 表示已完成）。
  */
 public class TaskEditorDialog extends JDialog {
 
@@ -69,6 +70,11 @@ public class TaskEditorDialog extends JDialog {
     private final JTextField tagsField = new JTextField();
     private final JComboBox<Recurrence> recurrenceCombo =
             new JComboBox<Recurrence>(Recurrence.values());
+    private final JTextField recurrenceIntervalField = new JTextField("1", 3);
+    private final JCheckBox[] recurrenceWeekdayChecks = new JCheckBox[7];
+    private final JLabel recurrenceUnitLabel = new JLabel("天");
+    private final JTextField recurrenceUntilField = new JTextField();
+    private final JTextField remindBeforeField = new JTextField();
     private final JTextField estimateField = new JTextField();
     private final JTextArea subtaskArea = new JTextArea(4, 20);
 
@@ -77,7 +83,8 @@ public class TaskEditorDialog extends JDialog {
         this.service = service;
         this.editing = editing;
 
-        setSize(590, 650);
+        initRecurrenceWeekdayChecks();
+        setSize(620, 740);
         setLocationRelativeTo(owner);
         setResizable(false);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -151,6 +158,39 @@ public class TaskEditorDialog extends JDialog {
         advancedRow.add(label("分钟"));
         addFullRow(form, advancedRow);
 
+        JPanel recurrenceRow = row();
+        recurrenceRow.add(label("重复间隔"));
+        styleField(recurrenceIntervalField, 30);
+        recurrenceIntervalField.setPreferredSize(new Dimension(46, 30));
+        recurrenceRow.add(recurrenceIntervalField);
+        recurrenceUnitLabel.setFont(Theme.font(Font.PLAIN, 13));
+        recurrenceUnitLabel.setForeground(Theme.TEXT_SUB);
+        recurrenceRow.add(recurrenceUnitLabel);
+        recurrenceRow.add(Box.createHorizontalStrut(10));
+        JLabel weekdayLabel = label("每周选");
+        weekdayLabel.setToolTipText("每周重复时可选多个星期；不勾选则沿用当前截止日的星期");
+        recurrenceRow.add(weekdayLabel);
+        for (JCheckBox check : recurrenceWeekdayChecks) {
+            recurrenceRow.add(check);
+        }
+        addFullRow(form, recurrenceRow);
+
+        JPanel recurrenceEndRow = row();
+        recurrenceEndRow.add(label("重复截止"));
+        styleField(recurrenceUntilField, 30);
+        recurrenceUntilField.setPreferredSize(new Dimension(102, 30));
+        recurrenceUntilField.setToolTipText("重复的最后一个日期，可留空；当天仍可生成后继");
+        recurrenceEndRow.add(recurrenceUntilField);
+        recurrenceEndRow.add(label("yyyy-MM-dd，可空"));
+        recurrenceEndRow.add(Box.createHorizontalStrut(10));
+        recurrenceEndRow.add(label("提前提醒"));
+        styleField(remindBeforeField, 30);
+        remindBeforeField.setPreferredSize(new Dimension(48, 30));
+        remindBeforeField.setToolTipText("截止前多少分钟提醒，0-10080；0 表示到期时提醒");
+        recurrenceEndRow.add(remindBeforeField);
+        recurrenceEndRow.add(label("分钟（0=到期时）"));
+        addFullRow(form, recurrenceEndRow);
+
         JPanel hint = row();
         JLabel hintLabel = new JLabel("一句话示例：明天下午3点 复习高数 #学习 高优先级");
         hintLabel.setFont(Theme.font(Font.PLAIN, 12));
@@ -184,6 +224,20 @@ public class TaskEditorDialog extends JDialog {
         return bottom;
     }
 
+    private void initRecurrenceWeekdayChecks() {
+        for (int i = 0; i < recurrenceWeekdayChecks.length; i++) {
+            String label = RecurrenceRule.weekdayLabel(i + 1);
+            JCheckBox check = new JCheckBox(label.substring(1));
+            check.setFont(Theme.font(Font.PLAIN, 12));
+            check.setOpaque(false);
+            check.setForeground(Theme.TEXT_MAIN);
+            check.setToolTipText(label);
+            check.getAccessibleContext().setAccessibleName(label);
+            recurrenceWeekdayChecks[i] = check;
+        }
+        recurrenceIntervalField.setToolTipText("重复间隔 1-365，默认 1");
+    }
+
     private void populateForm() {
         LocalDate baseDate = LocalDate.now();
         int currentYear = baseDate.getYear();
@@ -213,6 +267,19 @@ public class TaskEditorDialog extends JDialog {
             categoryCombo.setSelectedItem(editing.getCategory());
             tagsField.setText(join(editing.getTags(), " "));
             recurrenceCombo.setSelectedItem(editing.getRecurrence());
+            recurrenceIntervalField.setText(
+                    String.valueOf(editing.getRecurrenceInterval()));
+            for (int i = 0; i < recurrenceWeekdayChecks.length; i++) {
+                recurrenceWeekdayChecks[i].setSelected(
+                        editing.getRecurrenceWeekdays().contains(Integer.valueOf(i + 1)));
+            }
+            if (editing.getRecurrenceUntil() != null) {
+                recurrenceUntilField.setText(editing.getRecurrenceUntil().toString());
+            }
+            if (editing.getRemindBeforeMinutes() > 0) {
+                remindBeforeField.setText(
+                        String.valueOf(editing.getRemindBeforeMinutes()));
+            }
             if (editing.getDueAt() != null) {
                 dueTimeField.setText(editing.getDueAt().toLocalTime().format(SHORT_TIME));
             }
@@ -224,6 +291,7 @@ public class TaskEditorDialog extends JDialog {
         }
         dueCheck.setSelected(editing == null || editing.getDueAt() != null);
         syncDueEnabled();
+        syncRecurrenceControls();
 
         yearCombo.addItemListener(new java.awt.event.ItemListener() {
             @Override
@@ -241,6 +309,12 @@ public class TaskEditorDialog extends JDialog {
             @Override
             public void itemStateChanged(java.awt.event.ItemEvent e) {
                 syncDueEnabled();
+            }
+        });
+        recurrenceCombo.addItemListener(new java.awt.event.ItemListener() {
+            @Override
+            public void itemStateChanged(java.awt.event.ItemEvent e) {
+                syncRecurrenceControls();
             }
         });
     }
@@ -268,6 +342,38 @@ public class TaskEditorDialog extends JDialog {
         monthCombo.setEnabled(on);
         dayCombo.setEnabled(on);
         dueTimeField.setEnabled(on);
+        syncRecurrenceControls();
+    }
+
+    private void syncRecurrenceControls() {
+        Recurrence recurrence = (Recurrence) recurrenceCombo.getSelectedItem();
+        boolean repeating = recurrence != null && recurrence != Recurrence.NONE;
+        boolean weekly = recurrence == Recurrence.WEEKLY;
+        recurrenceIntervalField.setEnabled(repeating);
+        recurrenceUntilField.setEnabled(repeating);
+        recurrenceUnitLabel.setText(recurrenceUnit(recurrence));
+        for (JCheckBox check : recurrenceWeekdayChecks) {
+            check.setEnabled(weekly);
+        }
+        remindBeforeField.setEnabled(dueCheck.isSelected());
+    }
+
+    private static String recurrenceUnit(Recurrence recurrence) {
+        if (recurrence == null) {
+            return "—";
+        }
+        switch (recurrence) {
+            case DAILY:
+                return "天";
+            case WEEKLY:
+                return "周";
+            case MONTHLY:
+                return "个月";
+            case YEARLY:
+                return "年";
+            default:
+                return "—";
+        }
     }
 
     private void addField(JPanel form, String label, JComponent component) {
@@ -356,8 +462,23 @@ public class TaskEditorDialog extends JDialog {
             List<Subtask> subtasks = parseSubtaskLines(subtaskArea.getText());
             int estimate = parseEstimateMinutes(estimateField.getText());
             Recurrence recurrence = (Recurrence) recurrenceCombo.getSelectedItem();
+            RecurrenceRule rule = RecurrenceRule.simple(recurrence);
+            if (recurrence != Recurrence.NONE) {
+                int interval = parseRecurrenceInterval(recurrenceIntervalField.getText());
+                List<Integer> weekdays = new ArrayList<Integer>();
+                if (recurrence == Recurrence.WEEKLY) {
+                    for (int i = 0; i < recurrenceWeekdayChecks.length; i++) {
+                        if (recurrenceWeekdayChecks[i].isSelected()) {
+                            weekdays.add(Integer.valueOf(i + 1));
+                        }
+                    }
+                }
+                LocalDate until = parseRecurrenceUntil(recurrenceUntilField.getText());
+                rule = RecurrenceRule.of(recurrence, interval, weekdays, until);
+            }
+            int remindBefore = parseRemindBeforeMinutes(remindBeforeField.getText());
             TaskDetails details = new TaskDetails(titleField.getText(), noteArea.getText(),
-                    priority, category, dueAt, subtasks, tags, recurrence, estimate);
+                    priority, category, dueAt, subtasks, tags, rule, estimate, remindBefore);
             if (editing == null) {
                 service.addTask(details);
             } else {
@@ -445,6 +566,50 @@ public class TaskEditorDialog extends JDialog {
         return value;
     }
 
+    static int parseRecurrenceInterval(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return 1;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("重复间隔必须填写整数，范围 1 到 365。");
+        }
+        if (value < 1 || value > 365) {
+            throw new IllegalArgumentException("重复间隔必须在 1 到 365 之间。");
+        }
+        return value;
+    }
+
+    static LocalDate parseRecurrenceUntil(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text.trim());
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(
+                    "重复截止日期格式应为 yyyy-MM-dd，例如 2026-12-31，可留空。");
+        }
+    }
+
+    static int parseRemindBeforeMinutes(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            return 0;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("提前提醒必须填写整数分钟，可留空。");
+        }
+        if (value < 0 || value > 10080) {
+            throw new IllegalArgumentException("提前提醒必须在 0 到 10080 分钟之间。");
+        }
+        return value;
+    }
+
     private static List<String> splitTags(String text) {
         List<String> result = new ArrayList<String>();
         if (text == null) {
@@ -479,6 +644,22 @@ public class TaskEditorDialog extends JDialog {
         if (priority != null) {
             priorityCombo.setSelectedItem(priority);
         }
+    }
+
+    /** 截图/演示辅助：填入一个高级重复 + 提前提醒样例。 */
+    public void showAdvancedRecurrenceForScreenshot(String title, Recurrence recurrence,
+                                                     int interval, List<Integer> weekdays,
+                                                     String until, int remindBeforeMinutes) {
+        titleField.setText(title);
+        recurrenceCombo.setSelectedItem(recurrence);
+        recurrenceIntervalField.setText(String.valueOf(interval));
+        for (int i = 0; i < recurrenceWeekdayChecks.length; i++) {
+            recurrenceWeekdayChecks[i].setSelected(weekdays != null
+                    && weekdays.contains(Integer.valueOf(i + 1)));
+        }
+        recurrenceUntilField.setText(until == null ? "" : until);
+        remindBeforeField.setText(String.valueOf(remindBeforeMinutes));
+        syncRecurrenceControls();
     }
 
     private static class PriorityRenderer extends DefaultListCellRenderer {

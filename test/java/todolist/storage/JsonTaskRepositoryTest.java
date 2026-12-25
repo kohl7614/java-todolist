@@ -197,6 +197,25 @@ class JsonTaskRepositoryTest {
     }
 
     @Test
+    void corruptV2RecordFailsBeforeMigrationBackupOrRewrite() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        Map<String, Object> broken = taskMap(1);
+        broken.put("priority", "NOT_A_PRIORITY");
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("version", Integer.valueOf(2));
+        root.put("tasks", Arrays.<Object>asList(broken));
+        byte[] original = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+
+        assertThrows(TaskStorageException.class,
+                () -> new JsonTaskRepository(file, backups).load());
+        assertArrayEquals(original, Files.readAllBytes(file));
+        assertFalse(Files.exists(backups));
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
+    @Test
     void malformedJsonAndUnsupportedVersionFailWithoutMutation() throws Exception {
         Path file = tempDir.resolve("tasks.json");
         byte[] broken = "{\"version\":2,\"tasks\":[".getBytes(StandardCharsets.UTF_8);

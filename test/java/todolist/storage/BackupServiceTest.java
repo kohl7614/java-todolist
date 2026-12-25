@@ -42,6 +42,8 @@ class BackupServiceTest {
         Files.createDirectories(backups);
         Files.write(backups.resolve("pre-migration-v1-test.json"),
                 v1Json().getBytes(StandardCharsets.UTF_8));
+        Files.write(backups.resolve("pre-migration-v2-test.json"),
+                v2Json().getBytes(StandardCharsets.UTF_8));
         Files.write(backups.resolve("custom.json"), Files.readAllBytes(file));
         Files.write(backups.resolve("broken.json"), "{bad".getBytes(StandardCharsets.UTF_8));
 
@@ -61,6 +63,11 @@ class BackupServiceTest {
         assertNotNull(byName(entries, "pre-migration-v1-test.json"));
         assertTrue(byName(entries, "pre-migration-v1-test.json").isValid());
         assertEquals(2, byName(entries, "pre-migration-v1-test.json").getTaskCount());
+        BackupEntry v2Backup = byName(entries, "pre-migration-v2-test.json");
+        assertNotNull(v2Backup);
+        assertEquals(BackupEntry.Kind.PRE_MIGRATION, v2Backup.getKind());
+        assertTrue(v2Backup.isValid());
+        assertEquals(1, v2Backup.getTaskCount());
         assertEquals(2, byName(entries, "custom.json").getTaskCount());
         assertFalse(entries.contains(null));
         assertTrue(entries.get(0).getModifiedAt().compareTo(
@@ -308,6 +315,14 @@ class BackupServiceTest {
                 + "\"createdAt\":\"2026-12-01T08:00:00\"},"
                 + "{\"id\":2,\"title\":\"旧版二\",\"completed\":true,"
                 + "\"createdAt\":\"2026-12-02T08:00:00\"}"
+                + "]}";
+    }
+
+    private static String v2Json() {
+        return "{\"version\":2,\"tasks\":["
+                + "{\"id\":1,\"title\":\"v2 备份任务\",\"priority\":\"MEDIUM\","
+                + "\"category\":\"学习\",\"dueAt\":\"\",\"completed\":false,"
+                + "\"createdAt\":\"2026-12-01T08:00:00\",\"recurrence\":\"NONE\"}"
                 + "]}";
     }
 }

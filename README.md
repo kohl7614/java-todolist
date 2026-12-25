@@ -1,4 +1,4 @@
-# To-Do List 任务清单管理系统（EasyToDo v2.3）
+# To-Do List 任务清单管理系统（EasyToDo v2.4）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
@@ -6,19 +6,20 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 每次操作都会发出带前后内容的事件，支持撤销/重做、回收站、自动迁移与自动备份。
 它在 v1 课程设计的基础上补全了可测试内核，并加入今日聚焦、四象限、趋势统计、
 深色主题、标签/子任务/重复任务、一句话中文录入与专注计时。v2.3 增加了离线任务管家
-Agent：把一句整理指令变成可确认的计划，再通过批量内核执行。
+Agent：把一句整理指令变成可确认的计划，再通过批量内核执行。v2.4 增加高级重复规则
+（每 N 天/周/月/年、星期与重复截止日期）和提醒 2.0（提前提醒、稍后提醒、跨重启去重）。
 
 ## 功能概览
 
 | 领域 | 能力 |
 |---|---|
 | 任务 | 新增、编辑、完成/撤销、软删除、回收站恢复/彻底删除/清空、子任务进度、多选批量操作 |
-| 组织 | 分类、标签（可筛选、可搜索）、截止时刻、优先级、预计耗时、重复规则 |
+| 组织 | 分类、标签（可筛选、可搜索）、截止时刻、优先级、预计耗时、高级重复规则 |
 | 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
-| 可靠 | v2 JSON、v1 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
+| 可靠 | v3 JSON、v1/v2 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
 | 智能 | 一句话规则解析、离线任务管家 Agent（计划→确认→执行）、今日优先评分、专注计时 |
-| 体验 | 深色主题、快捷键、撤销删除提示条、系统托盘到期提醒、批量选择与一条撤销 |
+| 体验 | 深色主题、快捷键、撤销删除提示条、提前/稍后提醒、批量选择与一条撤销 |
 
 ## 快速开始
 
@@ -29,13 +30,14 @@ Agent：把一句整理指令变成可确认的计划，再通过批量内核执
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.3.0.jar
+java -jar target/easytodo-2.4.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
 脚本会自动调用 `mvn -q package`。开发时单独跑测试：`mvn test`。
 
-数据默认写入 `用户主目录/.easytodo/tasks.json`；备份在同目录 `backups/`。
+数据默认写入 `用户主目录/.easytodo/tasks.json`；备份在同目录 `backups/`；
+提醒状态在同目录 `reminder-state.json`（不参与任务数据备份）。
 首次运行没有文件时是空列表。
 
 ## 一句话录入
@@ -59,6 +61,7 @@ java -jar target/easytodo-2.3.0.jar
   分类：`@工作`（只识别工作/学习/生活/其他）；
 - 预计耗时：`!45分钟`、`预计45分钟`、`耗时45min`；
 - 重复：`每天/每日/每周/每月/每年`；只有重复词时首次截止为今天 23:59；
+  更细的间隔、星期与截止日期在编辑任务对话框里设置；
 - 其余文字保留为标题，统一交给 TaskValidator 做长度等校验。
 
 ## 今日、四象限与提醒
@@ -68,10 +71,14 @@ java -jar target/easytodo-2.3.0.jar
   同分按截止时刻、优先级、创建时间、id 排序。鼠标悬停卡片可看具体任务详情。
 - **四象限**：重要 = 高优先级；紧急 = 未完成且截止日期不晚于今天。
   已完成和已删除任务不会出现。
-- **到期提醒**：未完成、未删除且 `dueAt <= now` 的任务会提醒；同一任务的同一截止时刻
-  在本次运行内只提醒一次。优先显示系统托盘消息，不支持托盘时退回弹窗；UI 每 30 秒检查一次。
+- **到期/提前提醒**：为任务设置「提前提醒 N 分钟」（0–10080，0 表示到期时）。到达
+  `dueAt - N 分钟` 后弹出非模态任务提醒；同一任务、同一截止时刻、同一提前量的组合
+  只提醒一次，状态保存在 `~/.easytodo/reminder-state.json`，**重启后仍然去重**。
+  弹窗提供「10 分钟后提醒」「1 小时后提醒」「知道了」；稍后提醒跨重启保留。
+  修改截止时刻或提前量会生成新的去重键并重新提醒。UI 每 30 秒检查一次。
 - **重复任务**：完成后最多生成一个后继任务，先推进一个周期并在必要时继续推进到未来；
-  子任务状态重置；同一父任务已有后继时不会重复生成；撤销完成会连同后继一起撤销。
+  支持每 N 天/周/月/年、每周指定星期、重复截止日期（含当天）；子任务状态重置，
+  同一父任务已有后继时不会重复生成；撤销完成会连同后继一起撤销。
 - **回收站**：删除是软删除。删除后会显示 5 秒撤销提示条；回收站里可以恢复、彻底删除
   或整体清空。历史记录不跨进程保存。
 
@@ -123,18 +130,36 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
   缺少时间/优先级/标签或没有匹配任务时，计划不可执行并给出原因；
 - **范围**：一次只做一种操作，固定规则即可解释；不是通用聊天 AI，也不会自动在后台执行。
 
+## 高级重复与提醒 2.0
+
+编辑任务对话框中：
+
+- **重复间隔**：1–365；对每天/每周/每月/每年重复都有效（如每 3 天、每 2 周）。
+- **每周选**：仅「每周」重复可用；可多选周一到周日。不勾选时沿用当前截止日的星期。
+  多选时，以当前截止日所在周（周一为锚点）为第 0 周，只在 `diff % interval == 0`
+  的周里取下一个命中星期，因此「每 2 周 周一、周三」不会每周都提醒。
+- **重复截止**：`yyyy-MM-dd`，可空；该日期当天仍允许生成，下一次晚于它就停止。
+  它不能早于当前截止日期。
+- **提前提醒**：截止前多少分钟提醒，0–10080；设置提前提醒必须有截止日期。
+- **显示**：任务卡片详情/悬浮提示显示完整规则（如「每 2 周 周一、周三（至 2027-01-31）」）
+  与「截止前 N 分钟提醒」；任务列表的截止小标签仍保留简短频率名。
+
 ## 数据安全
 
-数据格式为 `{"version":2,"tasks":[...]}`。
+数据格式为 `{"version":3,"tasks":[...]}`。v3 在 v2 字段上增加
+`recurrenceInterval`、`recurrenceWeekdays`、`recurrenceUntil`、`remindBeforeMinutes`。
 
-- **v1 → v2**：首次读到没有 `version` 的旧文件时，先把原始字节原样保存为
-  `backups/pre-migration-v1-<时间>.json`，再原子写入 v2；旧 `dueDate` 变成当天 23:59，
+- **v1 → v3**：首次读到没有 `version` 的旧文件时，先把原始字节原样保存为
+  `backups/pre-migration-v1-<时间>.json`，再原子写入 v3；旧 `dueDate` 变成当天 23:59，
   旧已完成任务的 `completedAt` 留空，不伪造历史时间。
+- **v2 → v3**：读到 `version:2` 时先原样备份为
+  `backups/pre-migration-v2-<时间>.json`，再原子写入 v3；缺失的新字段取默认值
+  （间隔 1、星期为空、无重复截止、提前 0 分钟）。
 - **每日备份**：每次保存前，如果当天还没有备份且旧文件存在，就先把旧文件原样保存为
   `backups/daily-tasks-YYYY-MM-DD.json`；当天后续保存不会覆盖当天第一份备份。
 - **原子写入**：先写同目录临时文件、`fsync`，再 `ATOMIC_MOVE + REPLACE_EXISTING`
   替换目标；平台不支持原子移动时退化为替换。失败会清理临时文件，原文件保持原样。
-- **损坏不静默**：任何一条 v2 记录不合法、JSON 损坏或版本高于 2 都会抛
+- **损坏不静默**：任何一条 v3 记录不合法、JSON 损坏或版本高于 3 都会抛
   `TaskStorageException`（带任务序号），不会跳过这条记录再覆盖原文件。
   若备份目录存在通过校验的最近备份，`Main` 会先询问是否从它恢复；拒绝或恢复失败后才显示
   警告并降级为内存模式：仍可操作，但修改不落盘、重启会丢失。
@@ -151,7 +176,7 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 - **恢复所选**：只允许有效备份。恢复前把当前主文件原样写成 `pre-restore-…json`，然后用
   备份里的任务原子替换主文件，并立刻重载内存状态、清空撤销/重做历史。
 - **导出数据…**：把当前数据原子复制到任意路径；不能覆盖当前数据文件本身。
-- **导入数据…**：只读校验外部 v1/v2 JSON（不修改原文件），先写 `pre-import-…json`，再全量
+- **导入数据…**：只读校验外部 v1/v2/v3 JSON（不修改原文件），先写 `pre-import-…json`，再全量
   替换当前任务。导入是**全量替换**，不与现有任务合并。
 - **启动恢复**：数据文件无法读取时，若发现最近的有效备份，会弹出确认框；用户确认后恢复并
   立即打开应用，不自动替用户作决定。恢复前快照保证还能退回损坏/恢复前的状态。
@@ -166,16 +191,16 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 ```
 src/todolist/
 ├── Main.java                  程序入口、主题偏好加载、存储失败降级
-├── model/                     不可变 Task v2、Subtask、Recurrence、TaskDetails、TaskValidator、Priority
+├── model/                     不可变 Task v3、Subtask、Recurrence、RecurrenceRule、TaskDetails、TaskValidator、Priority
 ├── filter/                    TaskFilter 抽象类 + 状态/分类/关键词/今日/标签 + AndFilter
 ├── command/                   Add/Edit/Toggle/Delete/Restore/Purge/Subtask/Batch 等命令
 ├── service/                   TaskService（命令/事件/撤销历史）、TaskChange(Set)、FocusPlanner、
 │                              CompletionTrend、QuadrantClassifier、TaskStats
-├── storage/                   TaskRepository 接口、JsonTaskRepository v2、BackupService/BackupEntry、
+├── storage/                   TaskRepository 接口、JsonTaskRepository v3、BackupService/BackupEntry、
 │                              InMemory、JsonUtil
 ├── smart/                     NaturalLanguageParser、ParsedInput、FocusTimer
 ├── agent/                     TaskAgent（离线规则计划器/执行入口）
-├── reminder/                  ReminderMonitor 与 ReminderNotifier 接口
+├── reminder/                  ReminderMonitor、ReminderStateStore、ReminderNotifier/SnoozeHandler
 └── ui/                        Swing 外壳：MainFrame、TaskCardPanel、TaskEditorDialog、
                                QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、
                                DataCenterDialog、AgentDialog、Theme 等
@@ -194,7 +219,7 @@ before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新
 
 ```bash
 mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.3.0.jar，Main-Class: todolist.Main
+mvn package              # 产出 target/easytodo-2.4.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -226,16 +251,21 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - [v2.2 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.2-batch-tag.md)
 - [v2.3 离线任务管家设计](docs/superpowers/specs/2026-12-25-easytodo-v2.3-agent-design.md)
 - [v2.3 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.3-agent.md)
+- [v2.4 高级重复与提醒设计](docs/superpowers/specs/2026-12-25-easytodo-v2.4-recurrence-reminders-design.md)
+- [v2.4 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.4-recurrence-reminders.md)
 - [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
 - [标签筛选截图](docs/screenshots/11_标签筛选.png) · [批量操作截图](docs/screenshots/12_批量操作.png)
 - [任务管家 Agent 截图](docs/screenshots/13_任务管家.png)
+- [高级重复与提醒截图](docs/screenshots/14_高级重复与提醒.png)
 - `docs/screenshots/`：各视图运行截图
 - `docs/uml/uml_class_diagram.png`：v1 UML 类图（结构已扩展，类图仅作历史参考）
 
 ## 已知边界
 
 - 撤销/重做历史只在本次运行中有效，不跨重启；
-- 提醒去重只在本次运行中有效，重启后仍逾期的任务会再提醒一次；
+- 提醒仅在应用前台运行且 Swing 定时器检查到点时弹出非模态弹窗，没有系统级推送；
+  去重与稍后提醒状态跨重启保存，但提醒状态文件缺失/损坏时按空状态开始（仍可提醒）；
+- 重复截止日期只精确到日；每周多选按“当前截止日所在周为第 0 周”的锚定周计算；
 - 规则解析不联网、不调用大模型；不理解的文字会留在标题里；
 - 不提供云同步、账号、数据库或多端访问；
 - 计时结束只提醒，不会自动替你勾选任何任务。

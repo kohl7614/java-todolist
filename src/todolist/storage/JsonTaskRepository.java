@@ -84,7 +84,7 @@ public class JsonTaskRepository implements TaskRepository {
     }
 
     /**
-     * 只读预览任意 v1/v2 JSON：解析并做完整校验，但不迁移、不备份、不改源文件。
+     * 只读预览任意 v1/v2/v3 JSON：解析并做完整校验，但不迁移、不备份、不改源文件。
      */
     public static List<Task> previewFile(Path file) throws TaskStorageException {
         if (file == null || !Files.isRegularFile(file)) {
