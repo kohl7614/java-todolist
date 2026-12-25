@@ -201,6 +201,70 @@ class JsonTaskRepositoryTest {
         assertFalse(Files.exists(file));
     }
 
+    @Test
+    void previewFileReadsV1WithoutMigratingOrChangingTheSource() throws Exception {
+        Path file = tempDir.resolve("external-v1.json");
+        byte[] original = legacyJson().getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+
+        List<Task> preview = JsonTaskRepository.previewFile(file);
+        assertEquals(3, preview.size());
+        assertEquals("旧任务", preview.get(0).getTitle());
+        assertNull(preview.get(1).getCompletedAt());
+        assertArrayEquals(original, Files.readAllBytes(file));
+        assertFalse(Files.exists(tempDir.resolve("backups")));
+
+        Path bad = tempDir.resolve("bad-v2.json");
+        Map<String, Object> wrong = taskMap(1);
+        wrong.put("estimatedMinutes", Integer.valueOf(99999));
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("version", Integer.valueOf(2));
+        root.put("tasks", Arrays.<Object>asList(wrong));
+        byte[] badBytes = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+        Files.write(bad, badBytes);
+        assertThrows(TaskStorageException.class, () -> JsonTaskRepository.previewFile(bad));
+        assertArrayEquals(badBytes, Files.readAllBytes(bad));
+    }
+
+    @Test
+    void snapshotIsAUniqueExactRawCopy() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        ZoneId zone = ZoneId.systemDefault();
+        Clock clock = Clock.fixed(LocalDateTime.of(2026, 12, 25, 12, 0)
+                .atZone(zone).toInstant(), zone);
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups, clock);
+        repository.save(Arrays.asList(new Task.Builder(1).title("原样快照").build()));
+        byte[] original = Files.readAllBytes(file);
+
+        Path first = repository.createSnapshot("manual-tasks");
+        Path second = repository.createSnapshot("manual-tasks");
+        assertFalse(first.equals(second));
+        assertEquals(backups, first.getParent());
+        assertTrue(first.getFileName().toString().startsWith("manual-tasks-"));
+        assertArrayEquals(original, Files.readAllBytes(first));
+        assertArrayEquals(original, Files.readAllBytes(second));
+        assertFalse(hasTempFile(backups));
+    }
+
+    @Test
+    void overwriteWithWritesV2AtomicallyWithoutCreatingAnotherBackup() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups);
+        repository.save(Arrays.asList(new Task.Builder(1).title("旧").build()));
+        repository.save(Arrays.asList(new Task.Builder(1).title("旧").build(),
+                new Task.Builder(2).title("再保存一次").build()));
+        assertEquals(1, backupFiles("daily-tasks-").size());
+        Task replacement = new Task.Builder(7).title("换回").completed(true)
+                .completedAt(LocalDateTime.of(2026, 12, 25, 9, 0)).build();
+
+        repository.overwriteWith(Arrays.asList(replacement));
+        assertEquals(Arrays.asList(replacement), repository.load());
+        assertEquals(1, backupFiles("daily-tasks-").size());
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
     private Task richTask(int id) {
         return new Task.Builder(id)
                 .title("复习高数")

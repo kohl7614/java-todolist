@@ -3,10 +3,12 @@ package todolist.service;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -30,6 +32,9 @@ import todolist.filter.TaskFilter;
 import todolist.model.Recurrence;
 import todolist.model.Task;
 import todolist.model.TaskDetails;
+import todolist.storage.BackupService;
+import todolist.storage.BackupEntry;
+import todolist.storage.JsonTaskRepository;
 import todolist.storage.TaskRepository;
 
 /**
@@ -113,6 +118,8 @@ public class TaskService {
     private volatile Consumer<String> saveFailureHandler;
     private volatile boolean saveFailureWarned;
     private volatile String lastSaveFailure;
+    /** 恢复/导入写入后若内存重载失败，禁止旧状态继续写入磁盘，避免覆盖刚写入的数据。 */
+    private volatile boolean saveBlocked;
 
     public TaskService(TaskRepository repository) throws TaskStorageException {
         this(repository, Clock.systemDefaultZone());
@@ -164,6 +171,10 @@ public class TaskService {
                 }
             }
         });
+        notifyListeners(changeSet);
+    }
+
+    private void notifyListeners(TaskChangeSet changeSet) {
         for (TaskChangeListener listener : new ArrayList<TaskChangeListener>(listeners)) {
             try {
                 listener.onTasksChanged(changeSet);
@@ -172,6 +183,115 @@ public class TaskService {
                 brokenListener.printStackTrace();
             }
         }
+    }
+
+    /**
+     * 等待单线程保存队列中已有任务全部完成（不关闭执行器）。
+     * 备份/导出之前调用它，确保快照包含刚刚确认的修改。
+     */
+    public void flushPendingSaves() {
+        final CountDownLatch barrier = new CountDownLatch(1);
+        try {
+            persistExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    barrier.countDown();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return;
+        }
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                barrier.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 仅 JSON 文件仓库提供备份目录能力；内存仓库返回 null。 */
+    public BackupService getBackupService() {
+        if (repository instanceof JsonTaskRepository) {
+            return new BackupService((JsonTaskRepository) repository);
+        }
+        return null;
+    }
+
+    /**
+     * 在外部恢复/导入成功后重新加载数据文件，并丢弃旧内存状态与撤销历史。
+     * 该调用不再排队保存，避免把即将丢弃的内存状态写回刚恢复的文件。
+     */
+    public void reloadFromRepository() throws TaskStorageException {
+        List<Task> before = new ArrayList<Task>(tasks);
+        List<Task> loaded;
+        try {
+            loaded = repository.load();
+        } catch (TaskStorageException reloadError) {
+            saveBlocked = true;
+            undoStack.clear();
+            redoStack.clear();
+            revision++;
+            notifyListeners(TaskChangeSet.empty(revision, TaskChangeSet.Origin.RELOAD));
+            throw reloadError;
+        }
+        sortTasks(loaded);
+        saveBlocked = false;
+        undoStack.clear();
+        redoStack.clear();
+        revision++;
+        tasks = loaded;
+        TaskChangeSet changeSet = TaskChangeSet.diff(revision,
+                TaskChangeSet.Origin.RELOAD, before, tasks);
+        notifyListeners(changeSet);
+    }
+
+    /**
+     * 依次执行 flush → 恢复备份 → 重载；任一步失败都返回异常给界面。
+     * 恢复写入之后的重载若失败，reloadFromRepository 会进入禁止保存的保护状态。
+     */
+    public int restoreFromBackup(BackupEntry entry) throws TaskStorageException {
+        BackupService backupService = getBackupService();
+        if (backupService == null) {
+            throw new TaskStorageException("当前数据源没有可用的文件备份。");
+        }
+        flushPendingSaves();
+        int count = backupService.restore(entry);
+        try {
+            reloadFromRepository();
+        } catch (TaskStorageException reloadError) {
+            throw new TaskStorageException("数据已恢复，但重新载入失败："
+                    + reloadError.getMessage()
+                    + "。已禁止继续修改和自动保存，请重启应用或重新恢复数据。",
+                    reloadError);
+        }
+        return count;
+    }
+
+    /**
+     * 依次执行 flush → 只读导入 → 重载；与 restoreFromBackup 相同的失败保护。
+     */
+    public int importFromFile(Path source) throws TaskStorageException {
+        BackupService backupService = getBackupService();
+        if (backupService == null) {
+            throw new TaskStorageException("当前数据源没有可用的文件备份。");
+        }
+        flushPendingSaves();
+        int count = backupService.importData(source);
+        try {
+            reloadFromRepository();
+        } catch (TaskStorageException reloadError) {
+            throw new TaskStorageException("数据已导入，但重新载入失败："
+                    + reloadError.getMessage()
+                    + "。已禁止继续修改和自动保存，请重启应用或重新恢复数据。",
+                    reloadError);
+        }
+        return count;
     }
 
     /**
@@ -202,6 +322,10 @@ public class TaskService {
     // ==================== 命令入口 ====================
 
     private TaskChangeSet execute(TaskCommand command) throws TaskValidationException {
+        if (saveBlocked) {
+            throw new TaskValidationException(
+                    "数据重载失败，当前已禁止修改和自动保存；请重启应用或重新恢复数据。");
+        }
         List<Task> before = new ArrayList<Task>(tasks);
         List<Task> after = command.apply(new ArrayList<Task>(before),
                 LocalDateTime.now(clock));
@@ -317,11 +441,11 @@ public class TaskService {
     // ==================== 撤销 / 重做 ====================
 
     public boolean canUndo() {
-        return !undoStack.isEmpty();
+        return !saveBlocked && !undoStack.isEmpty();
     }
 
     public boolean canRedo() {
-        return !redoStack.isEmpty();
+        return !saveBlocked && !redoStack.isEmpty();
     }
 
     public String undoDescription() {
@@ -333,7 +457,7 @@ public class TaskService {
     }
 
     public boolean undo() {
-        if (undoStack.isEmpty()) {
+        if (saveBlocked || undoStack.isEmpty()) {
             return false;
         }
         HistoryEntry entry = undoStack.remove(undoStack.size() - 1);
@@ -343,7 +467,7 @@ public class TaskService {
     }
 
     public boolean redo() {
-        if (redoStack.isEmpty()) {
+        if (saveBlocked || redoStack.isEmpty()) {
             return false;
         }
         HistoryEntry entry = redoStack.remove(redoStack.size() - 1);

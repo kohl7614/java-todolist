@@ -1,4 +1,4 @@
-# To-Do List 任务清单管理系统（EasyToDo v2）
+# To-Do List 任务清单管理系统（EasyToDo v2.1）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
@@ -15,7 +15,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 | 组织 | 分类、标签（可搜索）、截止时刻、优先级、预计耗时、重复规则 |
 | 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
-| 可靠 | v2 JSON、v1 自动迁移、迁移前备份、每日备份、临时文件 + fsync + 原子替换 |
+| 可靠 | v2 JSON、v1 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
 | 智能 | 一句话规则解析（日期/时刻/优先级/标签/分类/耗时/重复）、今日优先评分、专注计时 |
 | 体验 | 深色主题、快捷键、撤销删除提示条、系统托盘到期提醒 |
 
@@ -28,7 +28,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.0.0.jar
+java -jar target/easytodo-2.1.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
@@ -101,8 +101,30 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
   替换目标；平台不支持原子移动时退化为替换。失败会清理临时文件，原文件保持原样。
 - **损坏不静默**：任何一条 v2 记录不合法、JSON 损坏或版本高于 2 都会抛
   `TaskStorageException`（带任务序号），不会跳过这条记录再覆盖原文件。
-  `Main` 会显示明确警告并降级为内存模式：仍可操作，但修改不落盘、重启会丢失。
+  若备份目录存在通过校验的最近备份，`Main` 会先询问是否从它恢复；拒绝或恢复失败后才显示
+  警告并降级为内存模式：仍可操作，但修改不落盘、重启会丢失。
 - **备份位置**：默认数据文件旁的 `backups/`，也可用 `JsonTaskRepository(Path, Path)` 显式指定。
+
+## 数据与备份中心
+
+主窗口左下角的「▤ 备份」按钮打开数据与备份中心；也可以随时在应用内修复数据：
+
+- **备份列表**：按修改时间列出 `backups/*.json`，标注每日备份、迁移前备份、手动备份、
+  恢复前/导入前快照、其他文件，以及任务数、大小和是否有效；无效备份保留并显示错误。
+- **立即备份**：先等待保存队列落盘，再把当前数据原字节写为
+  `manual-tasks-<yyyyMMdd-HHmmss-SSS>.json`。
+- **恢复所选**：只允许有效备份。恢复前把当前主文件原样写成 `pre-restore-…json`，然后用
+  备份里的任务原子替换主文件，并立刻重载内存状态、清空撤销/重做历史。
+- **导出数据…**：把当前数据原子复制到任意路径；不能覆盖当前数据文件本身。
+- **导入数据…**：只读校验外部 v1/v2 JSON（不修改原文件），先写 `pre-import-…json`，再全量
+  替换当前任务。导入是**全量替换**，不与现有任务合并。
+- **启动恢复**：数据文件无法读取时，若发现最近的有效备份，会弹出确认框；用户确认后恢复并
+  立即打开应用，不自动替用户作决定。恢复前快照保证还能退回损坏/恢复前的状态。
+- **失败保护**：恢复/导入写入成功后若内存重载仍失败，任务内核会禁止继续修改和自动保存
+  并显示专门错误；重启应用或重新恢复一次即可解除，避免旧内存状态覆盖刚写入的文件。
+- 备份不会自动删除、加密或压缩；可以在备份目录中自行整理。列表每次都会逐份只读校验。
+- 新快照统一命名为 `manual-tasks-`、`pre-restore-` 或 `pre-import-` 加
+  `yyyyMMdd-HHmmss-SSS`；同一毫秒发生冲突会追加 `-1`、`-2`… 后缀。
 
 ## 代码结构
 
@@ -114,11 +136,12 @@ src/todolist/
 ├── command/                   Add/Edit/Toggle/Delete/Restore/Purge/Subtask 等命令
 ├── service/                   TaskService（命令/事件/撤销历史）、TaskChange(Set)、FocusPlanner、
 │                              CompletionTrend、QuadrantClassifier、TaskStats
-├── storage/                   TaskRepository 接口、JsonTaskRepository v2、InMemory、JsonUtil
+├── storage/                   TaskRepository 接口、JsonTaskRepository v2、BackupService/BackupEntry、
+│                              InMemory、JsonUtil
 ├── smart/                     NaturalLanguageParser、ParsedInput、FocusTimer
 ├── reminder/                  ReminderMonitor 与 ReminderNotifier 接口
 └── ui/                        Swing 外壳：MainFrame、TaskCardPanel、TaskEditorDialog、
-                               QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、Theme 等
+                               QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、DataCenterDialog、Theme 等
 
 test/java/                     JUnit 5 测试（Maven 的 testSourceDirectory）
 devtools/src/todolist/tools/   开发辅助：ClickCheck、ScreenshotTool、DemoRecorder（不进入正式 jar）
@@ -126,14 +149,14 @@ docs/                          设计说明、实施计划、截屏、UML
 ```
 
 `TaskService` 不含任何 Swing 依赖：每次命令成功会产生 `TaskChangeSet`（每条变化带
-before/after，origin 为 USER/UNDO/REDO）。界面收到事件后重新查询并复用未变化的卡片；
+before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新查询并复用未变化的卡片；
 顺序变化由视图自己处理。撤销恢复命令前的整份快照，重做恢复命令后的快照，历史最多 100 条。
 
 ## 测试与开发工具
 
 ```bash
 mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.0.0.jar，Main-Class: todolist.Main
+mvn package              # 产出 target/easytodo-2.1.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -159,6 +182,9 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 
 - [设计说明](docs/superpowers/specs/2026-12-25-easytodo-evolution-design.md)
 - [实施计划](docs/superpowers/plans/2026-12-25-easytodo-evolution.md)
+- [v2.1 数据恢复设计](docs/superpowers/specs/2026-12-25-easytodo-v2.1-recovery-design.md)
+- [v2.1 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.1-recovery.md)
+- [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
 - `docs/screenshots/`：各视图运行截图
 - `docs/uml/uml_class_diagram.png`：v1 UML 类图（结构已扩展，类图仅作历史参考）
 
@@ -169,3 +195,7 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - 规则解析不联网、不调用大模型；不理解的文字会留在标题里；
 - 不提供云同步、账号、数据库或多端访问；
 - 计时结束只提醒，不会自动替你勾选任何任务。
+- 恢复与导入是全量替换，不合并任务；恢复/导入后旧撤销历史不可用，但磁盘上的
+  `pre-restore`/`pre-import` 快照可以再次恢复。
+- 备份列表逐份解析，备份很大或很多时打开“数据与备份”可能需要短暂等待；
+  应用不自动清理旧备份。

@@ -79,6 +79,20 @@ public class JsonTaskRepository implements TaskRepository {
 
     @Override
     public List<Task> load() throws TaskStorageException {
+        return loadData(true);
+    }
+
+    /**
+     * 只读预览任意 v1/v2 JSON：解析并做完整校验，但不迁移、不备份、不改源文件。
+     */
+    public static List<Task> previewFile(Path file) throws TaskStorageException {
+        if (file == null || !Files.isRegularFile(file)) {
+            throw new TaskStorageException("文件不存在或不是普通文件：" + file);
+        }
+        return new JsonTaskRepository(file).loadData(false);
+    }
+
+    private List<Task> loadData(boolean migrate) throws TaskStorageException {
         if (!Files.exists(file)) {
             return new ArrayList<Task>();
         }
@@ -93,8 +107,10 @@ public class JsonTaskRepository implements TaskRepository {
             LocalDateTime fallbackCreatedAt = fileModifiedTime();
             if (version == 1) {
                 List<Task> migrated = readTasks(root, true, fallbackCreatedAt);
-                backupBeforeMigration(raw);
-                atomicWrite(file, serialize(migrated));
+                if (migrate) {
+                    backupBeforeMigration(raw);
+                    atomicWrite(file, serialize(migrated));
+                }
                 return migrated;
             }
             if (version == CURRENT_VERSION) {
@@ -107,6 +123,64 @@ public class JsonTaskRepository implements TaskRepository {
             throw new TaskStorageException("读取或迁移数据文件失败：" + file, e);
         } catch (RuntimeException e) {
             throw new TaskStorageException("数据文件格式损坏（JSON 解析失败）：" + file, e);
+        }
+    }
+
+    /** 当前主数据文件路径（只读查询用）。 */
+    public Path getFile() {
+        return file;
+    }
+
+    /** 备份目录路径（只读查询用）。 */
+    public Path getBackupDir() {
+        return backupDir;
+    }
+
+    /** 注入的时钟；每日备份命名与手动快照时间都来自它。 */
+    public Clock getClock() {
+        return clock;
+    }
+
+    /**
+     * 把当前数据文件原样复制为新的快照文件，文件名带前缀、时间与冲突后缀。
+     * 不改写当前文件，也不读取为任务对象。
+     */
+    public Path createSnapshot(String prefix) throws TaskStorageException {
+        if (prefix == null || !prefix.matches("[A-Za-z0-9_-]+")) {
+            throw new TaskStorageException("快照前缀只能包含字母、数字、下划线和连字符。");
+        }
+        if (!Files.exists(file)) {
+            throw new TaskStorageException("当前还没有数据文件可备份：" + file);
+        }
+        try {
+            byte[] raw = Files.readAllBytes(file);
+            Files.createDirectories(backupDir);
+            String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")
+                    .format(LocalDateTime.now(clock));
+            Path snapshot = backupDir.resolve(prefix + "-" + stamp + ".json");
+            int suffix = 1;
+            while (Files.exists(snapshot)) {
+                snapshot = backupDir.resolve(prefix + "-" + stamp + "-" + suffix + ".json");
+                suffix++;
+            }
+            atomicWrite(snapshot, raw);
+            return snapshot;
+        } catch (IOException e) {
+            throw new TaskStorageException("创建数据快照失败：" + file, e);
+        }
+    }
+
+    /**
+     * 用已校验的任务整体替换主文件，不创建额外每日备份。调用方负责先写恢复前快照。
+     */
+    void overwriteWith(List<Task> tasks) throws TaskStorageException {
+        if (tasks == null) {
+            throw new TaskStorageException("要写入的任务列表不能为空。");
+        }
+        try {
+            atomicWrite(file, serialize(tasks));
+        } catch (IOException e) {
+            throw new TaskStorageException("写回数据文件失败：" + file, e);
         }
     }
 
@@ -464,7 +538,7 @@ public class JsonTaskRepository implements TaskRepository {
     /**
      * 先写同目录临时文件并 fsync，再原子替换目标。临时文件无论成功失败都会清理。
      */
-    private void atomicWrite(Path target, byte[] bytes) throws IOException {
+    void atomicWrite(Path target, byte[] bytes) throws IOException {
         Path parent = target.toAbsolutePath().getParent();
         if (parent != null) {
             Files.createDirectories(parent);

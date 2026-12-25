@@ -6,6 +6,7 @@ import java.awt.Container;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -22,7 +23,10 @@ import todolist.model.Recurrence;
 import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.service.TaskService;
+import todolist.storage.BackupService;
 import todolist.storage.InMemoryTaskRepository;
+import todolist.storage.JsonTaskRepository;
+import todolist.ui.DataCenterDialog;
 import todolist.ui.MainFrame;
 import todolist.ui.FocusDialog;
 import todolist.ui.StatsPanel;
@@ -192,12 +196,41 @@ public class ScreenshotTool {
         });
         Thread.sleep(200);
 
+        final File dataCenterDir = Files.createTempDirectory("easytodo-datacenter-").toFile();
+        final JsonTaskRepository jsonRepository =
+                new JsonTaskRepository(new File(dataCenterDir, "tasks.json").toPath());
+        jsonRepository.save(sampleTasks());
+        jsonRepository.save(sampleTasks());
+        jsonRepository.createSnapshot("manual-tasks");
+        final TaskService jsonService = new TaskService(jsonRepository);
+        final DataCenterDialog[] dataDialogBox = new DataCenterDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                dataDialogBox[0] = new DataCenterDialog(frame, jsonService,
+                        new BackupService(jsonRepository));
+                dataDialogBox[0].setModal(false);
+                dataDialogBox[0].setVisible(true);
+            }
+        });
+        Thread.sleep(500);
+        capture(dataDialogBox[0], outDir + "/10_数据与备份.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                dataDialogBox[0].dispose();
+                jsonService.shutdown();
+            }
+        });
+        Thread.sleep(150);
+
         edt(new Runnable() {
             @Override
             public void run() {
                 frame.dispose();
             }
         });
+        deleteRecursively(dataCenterDir);
         System.out.println("全部截图生成完毕。");
         System.exit(0);
     }
@@ -248,6 +281,19 @@ public class ScreenshotTool {
             }
         }
         return null;
+    }
+
+    private static void deleteRecursively(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        file.delete();
     }
 
     /** 构造一组覆盖各种状态的样例任务。 */
