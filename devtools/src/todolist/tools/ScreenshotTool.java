@@ -1,23 +1,31 @@
 package todolist.tools;
 
 import java.awt.Graphics2D;
+import java.awt.Component;
+import java.awt.Container;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import javax.imageio.ImageIO;
 import javax.swing.JDialog;
+import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
 
 import todolist.model.Priority;
+import todolist.model.Recurrence;
+import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.service.TaskService;
 import todolist.storage.InMemoryTaskRepository;
 import todolist.ui.MainFrame;
+import todolist.ui.FocusDialog;
+import todolist.ui.StatsPanel;
 import todolist.ui.TaskEditorDialog;
 
 /**
@@ -129,6 +137,64 @@ public class ScreenshotTool {
         edt(new Runnable() {
             @Override
             public void run() {
+                JScrollPane statsScroll = findStatsScroll(frame.getContentPane());
+                if (statsScroll != null && statsScroll.getVerticalScrollBar() != null) {
+                    statsScroll.getVerticalScrollBar().setValue(
+                            statsScroll.getVerticalScrollBar().getMaximum());
+                }
+            }
+        });
+        Thread.sleep(350);
+        capture(frame, outDir + "/05b_统计趋势图.png");
+
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.switchToTodayForScreenshot();
+            }
+        });
+        Thread.sleep(400);
+        capture(frame, outDir + "/06_今日聚焦.png");
+
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.switchToQuadrantsForScreenshot();
+            }
+        });
+        Thread.sleep(400);
+        capture(frame, outDir + "/07_四象限.png");
+
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.switchToTrashForScreenshot();
+            }
+        });
+        Thread.sleep(400);
+        capture(frame, outDir + "/08_回收站.png");
+
+        final FocusDialog[] focusBox = new FocusDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                focusBox[0] = new FocusDialog(frame, service);
+                focusBox[0].setVisible(true);
+            }
+        });
+        Thread.sleep(450);
+        capture(focusBox[0], outDir + "/09_专注计时.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                focusBox[0].dispose();
+            }
+        });
+        Thread.sleep(200);
+
+        edt(new Runnable() {
+            @Override
+            public void run() {
                 frame.dispose();
             }
         });
@@ -168,35 +234,68 @@ public class ScreenshotTool {
         });
     }
 
+    private static JScrollPane findStatsScroll(Container root) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof JScrollPane
+                    && ((JScrollPane) component).getViewport().getView() instanceof StatsPanel) {
+                return (JScrollPane) component;
+            }
+            if (component instanceof Container) {
+                JScrollPane found = findStatsScroll((Container) component);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     /** 构造一组覆盖各种状态的样例任务。 */
     private static List<Task> sampleTasks() {
         List<Task> list = new ArrayList<Task>();
         LocalDate today = LocalDate.now();
         LocalDateTime now = LocalDateTime.now();
         int t = 0;
-        list.add(new Task(++t, "完成《Java语言程序设计》课程设计报告",
+        Task reportTask = new Task(++t, "完成《Java语言程序设计》课程设计报告",
                 "补充 UML 类图与运行截图，检查代码注释", Priority.HIGH, "学习",
-                today.plusDays(3), false, now.minusDays(2)));
+                today.plusDays(3), false, now.minusDays(2));
+        list.add(reportTask.toBuilder()
+                .tags(Arrays.asList("java", "课设"))
+                .subtasks(Arrays.asList(new Subtask("补全类图", true),
+                        new Subtask("检查测试", false)))
+                .estimatedMinutes(60).build());
         list.add(new Task(++t, "撰写数据结构课程论文",
                 "主题：图算法在实际路径规划中的应用", Priority.HIGH, "学习",
-                today, false, now.minusDays(4)));
-        list.add(new Task(++t, "小组项目周会汇报", "准备 PPT，梳理本周进度",
-                Priority.MEDIUM, "工作", today.minusDays(1), false, now.minusDays(3)));
+                today, false, now.minusDays(4)).toBuilder()
+                .tags(Arrays.asList("论文")).estimatedMinutes(90).build());
+        Task meetingTask = new Task(++t, "小组项目周会汇报", "准备 PPT，梳理本周进度",
+                Priority.MEDIUM, "工作", today.minusDays(1), false, now.minusDays(3));
+        list.add(meetingTask.toBuilder().tags(Arrays.asList("会议"))
+                .estimatedMinutes(20).build());
         list.add(new Task(++t, "预约体检", "关注口腔科与眼科",
                 Priority.LOW, "生活", today.plusDays(10), false, now.minusDays(1)));
         list.add(new Task(++t, "购买火车票回家", "优先选择上午出发的高铁",
                 Priority.HIGH, "生活", today.plusDays(20), false, now.minusHours(10)));
         list.add(new Task(++t, "整理实验数据", "清洗传感器采集的原始数据",
                 Priority.MEDIUM, "学习", today.minusDays(5), false, now.minusDays(8)));
-        list.add(new Task(++t, "每天阅读 30 分钟", "本月书单：《代码整洁之道》",
-                Priority.LOW, "生活", null, false, now.minusDays(6)));
+        Task readingTask = new Task(++t, "每天阅读 30 分钟", "本月书单：《代码整洁之道》",
+                Priority.LOW, "生活", null, false, now.minusDays(6));
+        list.add(readingTask.toBuilder().dueAt(today.atTime(21, 0))
+                .recurrence(Recurrence.DAILY).tags(Arrays.asList("阅读"))
+                .estimatedMinutes(30).build());
         list.add(new Task(++t, "完成 Java 第 10 章习题",
                 "重点：多线程与网络编程", Priority.MEDIUM, "学习",
-                today.minusDays(2), true, now.minusDays(9)));
+                today.minusDays(2), true, now.minusDays(9)).toBuilder()
+                .completedAt(now.minusHours(2)).build());
         list.add(new Task(++t, "缴纳水电费", "", Priority.LOW, "生活",
-                today.minusDays(3), true, now.minusDays(12)));
+                today.minusDays(3), true, now.minusDays(12)).toBuilder()
+                .completedAt(now.minusDays(1)).build());
         list.add(new Task(++t, "回复导师邮件", "确认开题报告修改意见",
-                Priority.HIGH, "工作", today.minusDays(4), true, now.minusDays(7)));
+                Priority.HIGH, "工作", today.minusDays(4), true, now.minusDays(7))
+                .toBuilder().completedAt(now.minusDays(3)).build());
+        list.add(new Task(++t, "已删除的示例任务", "可在回收站中恢复或彻底删除",
+                Priority.LOW, "其他", null, false, now.minusDays(2))
+                .withDeleted(true, now.minusMinutes(30)));
         return list;
     }
 }

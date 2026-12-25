@@ -1,5 +1,7 @@
 package todolist.filter;
 
+import java.util.Locale;
+
 import todolist.model.Task;
 
 /**
@@ -11,7 +13,7 @@ public class KeywordFilter extends TaskFilter {
     private final String keyword;
 
     public KeywordFilter(String keyword) {
-        this.keyword = keyword == null ? "" : keyword.trim().toLowerCase();
+        this.keyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -19,8 +21,16 @@ public class KeywordFilter extends TaskFilter {
         if (keyword.isEmpty()) {
             return true;   // 空关键词相当于不筛选
         }
-        return task.getTitle().toLowerCase().contains(keyword)
-                || task.getNote().toLowerCase().contains(keyword);
+        if (task.getTitle().toLowerCase(Locale.ROOT).contains(keyword)
+                || task.getNote().toLowerCase(Locale.ROOT).contains(keyword)) {
+            return true;
+        }
+        for (String tag : task.getTags()) {
+            if (tag.toLowerCase(Locale.ROOT).contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override

@@ -49,6 +49,9 @@ public class PillButton extends JComponent {
         MouseAdapter ma = new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
+                if (!isEnabled()) {
+                    return;
+                }
                 hover = true;
                 repaint();
             }
@@ -62,6 +65,9 @@ public class PillButton extends JComponent {
 
             @Override
             public void mousePressed(MouseEvent e) {
+                if (!isEnabled()) {
+                    return;
+                }
                 pressed = true;
                 repaint();
             }
@@ -69,7 +75,7 @@ public class PillButton extends JComponent {
             @Override
             public void mouseReleased(MouseEvent e) {
                 pressed = false;
-                if (contains(e.getPoint())) {
+                if (isEnabled() && contains(e.getPoint())) {
                     fireActions();
                 }
                 repaint();
@@ -84,9 +90,24 @@ public class PillButton extends JComponent {
     }
 
     private void fireActions() {
+        if (!isEnabled()) {
+            return;
+        }
         for (Runnable r : actions) {
             r.run();
         }
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled) {
+            hover = false;
+            pressed = false;
+        }
+        setCursor(Cursor.getPredefinedCursor(
+                enabled ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        repaint();
     }
 
     public void setText(String text) {
@@ -107,15 +128,20 @@ public class PillButton extends JComponent {
                 RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
         int w = getWidth(), h = getHeight();
-        if (primary) {
+        boolean enabled = isEnabled();
+        if (!enabled) {
+            g2.setColor(Theme.FIELD_BG);
+            g2.fillRoundRect(0, 0, w, h, h, h);
+            g2.setColor(Theme.TEXT_DONE);
+        } else if (primary) {
             // 主按钮：渐变蓝底；悬停加深、按下再加深
-            Color c1 = pressed ? Theme.PRIMARY_DARK : (hover ? new Color(0x5B87F8) : Theme.PRIMARY);
+            Color c1 = pressed ? Theme.PRIMARY_DARK : (hover ? Theme.PRIMARY : Theme.PRIMARY);
             g2.setPaint(new GradientPaint(0, 0, c1, w, h, pressed ? c1 : Theme.PRIMARY_DARK));
             g2.fillRoundRect(0, 0, w, h, h, h);
             g2.setColor(Color.WHITE);
         } else {
             // 次按钮：浅灰底深字
-            g2.setColor(hover ? new Color(0xE3E8F5) : Theme.FIELD_BG);
+            g2.setColor(hover ? Theme.tint(Theme.PRIMARY) : Theme.FIELD_BG);
             g2.fillRoundRect(0, 0, w, h, h, h);
             g2.setColor(Theme.TEXT_MAIN);
         }

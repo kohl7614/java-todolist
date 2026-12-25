@@ -2,6 +2,7 @@ package todolist;
 
 import java.awt.Toolkit;
 import java.nio.file.Paths;
+import java.util.prefs.Preferences;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -25,6 +26,12 @@ public class Main {
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
+                try {
+                    Theme.setDark(Preferences.userNodeForPackage(Theme.class)
+                            .getBoolean("darkMode", false));
+                } catch (Exception ignored) {
+                    Theme.setDark(false);
+                }
                 initTheme();
                 final TaskService service = createService();
                 // 程序退出前等待后台保存线程把最后几次修改写入磁盘，防止丢失
@@ -63,7 +70,8 @@ public class Main {
             return new TaskService(repo);
         } catch (TaskStorageException e) {
             javax.swing.JOptionPane.showMessageDialog(null,
-                    "数据文件加载失败，本次将以「不保存」模式运行。\n原因：" + e.getMessage(),
+                    "数据文件加载失败，本次将以内存模式运行：修改不会写入磁盘，"
+                            + "重启后会丢失。原数据文件没有被覆盖。\n原因：" + e.getMessage(),
                     "存储警告", javax.swing.JOptionPane.WARNING_MESSAGE);
             try {
                 return new TaskService(new InMemoryTaskRepository());

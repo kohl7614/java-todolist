@@ -8,27 +8,30 @@ import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 import javax.swing.JPanel;
 
 import todolist.model.Priority;
+import todolist.service.CompletionTrend;
 import todolist.service.TaskChangeListener;
+import todolist.service.TaskChangeSet;
 import todolist.service.TaskService;
 import todolist.service.TaskStats;
 
 /**
- * 统计分析面板（全部用 Graphics2D 手绘，不依赖第三方图表库）。
- * <p>布局自上而下：四个数字指标卡（总数/已完成/待办/逾期）、
- * 完成率圆环图、优先级分布与分类分布两幅横向条形图。
- * 实现观察者接口，任务数据变化时自动重绘。</p>
+ * 统计分析面板：指标卡、完成率圆环、分类/优先级分布、近 7 天完成趋势。
+ * 全用 Graphics2D 自绘，不依赖图表库。
  */
 public class StatsPanel extends JPanel implements TaskChangeListener {
 
     private static final long serialVersionUID = 1L;
+    private static final DateTimeFormatter DAY_FORMAT = DateTimeFormatter.ofPattern("MM-dd");
 
     private final TaskService service;
     private TaskStats stats;
+    private CompletionTrend trend;
 
     public StatsPanel(TaskService service) {
         this.service = service;
@@ -37,14 +40,14 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
         refresh();
     }
 
-    /** 观察者回调：重新取数并重绘。 */
     @Override
-    public void onTasksChanged() {
+    public void onTasksChanged(TaskChangeSet changes) {
         refresh();
     }
 
     private void refresh() {
         this.stats = service.statistics();
+        this.trend = service.completionTrend(7);
         repaint();
     }
 
@@ -58,28 +61,25 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
 
         int w = getWidth();
         int pad = 24;
-        int cardW = (w - pad * 2 - 16 * 3) / 4;
+        int cardW = Math.max(80, (w - pad * 2 - 16 * 3) / 4);
 
-        // ---------- 1. 四个指标卡 ----------
         drawStatCard(g2, pad, 24, cardW, 96, "任务总数", String.valueOf(stats.getTotal()),
                 Theme.PRIMARY);
         drawStatCard(g2, pad + (cardW + 16), 24, cardW, 96, "已完成",
-                String.valueOf(stats.getDoneCount()), new Color(0x2F9E44));
+                String.valueOf(stats.getDoneCount()), Theme.ACCENT);
         drawStatCard(g2, pad + (cardW + 16) * 2, 24, cardW, 96, "待办中",
                 String.valueOf(stats.getTodoCount()), Theme.DUE_TODAY);
         drawStatCard(g2, pad + (cardW + 16) * 3, 24, cardW, 96, "已逾期",
                 String.valueOf(stats.getOverdueCount()), Theme.OVERDUE);
 
-        // ---------- 2. 完成率圆环 ----------
         int ringSize = 190;
         int ringX = pad + 36;
         int ringY = 156;
         Theme.fillRound(g2, pad, ringY - 24, 260, 248, 14, Theme.CARD);
         drawProgressRing(g2, ringX, ringY, ringSize, stats.getCompletionRate());
 
-        // ---------- 3. 分类分布 ----------
         int rightPanelX = pad + 276;
-        int rightPanelW = w - rightPanelX - pad;
+        int rightPanelW = Math.max(180, w - rightPanelX - pad);
         Theme.fillRound(g2, rightPanelX, ringY - 24, rightPanelW, 248, 14, Theme.CARD);
         g2.setColor(Theme.TEXT_MAIN);
         g2.setFont(Theme.font(Font.BOLD, 14));
@@ -95,7 +95,6 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
             g2.drawString("暂无数据", rightPanelX + 20, barY);
         }
 
-        // ---------- 4. 优先级分布 ----------
         int priPanelY = ringY + 248;
         Theme.fillRound(g2, pad, priPanelY, w - pad * 2, 200, 14, Theme.CARD);
         g2.setColor(Theme.TEXT_MAIN);
@@ -107,14 +106,66 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
                     e.getKey().getLabel() + "优先级", e.getKey().getColor(),
                     e.getValue(), stats.getTotal()) + 10;
         }
+        drawTrend(g2, pad, priPanelY + 216, w - pad * 2, 244);
         g2.dispose();
     }
 
-    /** 绘制一个指标卡：圆角白底 + 彩色数字 + 灰色标题。 */
+    private void drawTrend(Graphics2D g2, int x, int y, int width, int height) {
+        Theme.fillRound(g2, x, y, width, height, 14, Theme.CARD);
+        g2.setColor(Theme.TEXT_MAIN);
+        g2.setFont(Theme.font(Font.BOLD, 14));
+        g2.drawString("最近 7 天完成趋势", x + 20, y + 28);
+        g2.setColor(Theme.TEXT_SUB);
+        g2.setFont(Theme.font(Font.PLAIN, 12));
+        String totalText = "共完成 " + trend.getTotal() + " 项";
+        FontMetrics totalMetrics = g2.getFontMetrics();
+        g2.drawString(totalText, x + width - 20 - totalMetrics.stringWidth(totalText), y + 28);
+
+        int left = x + 30;
+        int right = x + width - 24;
+        int top = y + 58;
+        int bottom = y + height - 34;
+        int plotHeight = bottom - top;
+        int n = Math.max(1, trend.getDays().size());
+        int step = (right - left) / n;
+        int max = Math.max(1, trend.getMaxCount());
+        g2.setColor(Theme.LINE);
+        g2.drawLine(left, bottom, right, bottom);
+        if (trend.getMaxCount() == 0) {
+            g2.setColor(Theme.TEXT_SUB);
+            g2.setFont(Theme.font(Font.PLAIN, 13));
+            String empty = "最近 7 天还没有完成记录";
+            FontMetrics fm = g2.getFontMetrics();
+            g2.drawString(empty, x + (width - fm.stringWidth(empty)) / 2, top + plotHeight / 2);
+            return;
+        }
+        for (int i = 0; i < trend.getDays().size(); i++) {
+            CompletionTrend.DayCount day = trend.getDays().get(i);
+            int slotX = left + i * step;
+            int barW = Math.min(34, Math.max(8, step - 16));
+            int barX = slotX + (step - barW) / 2;
+            int barH = (int) Math.round(plotHeight * (day.getCount() / (double) max));
+            if (barH > 0) {
+                Theme.fillRound(g2, barX, bottom - barH, barW, barH, Math.min(6, barH), Theme.PRIMARY);
+            }
+            g2.setFont(Theme.font(Font.PLAIN, 11));
+            g2.setColor(Theme.TEXT_SUB);
+            String date = day.getDate().format(DAY_FORMAT);
+            FontMetrics fm = g2.getFontMetrics();
+            g2.drawString(date, slotX + (step - fm.stringWidth(date)) / 2, bottom + 17);
+            if (day.getCount() > 0) {
+                String count = String.valueOf(day.getCount());
+                g2.setFont(Theme.font(Font.BOLD, 11));
+                g2.setColor(Theme.TEXT_MAIN);
+                g2.drawString(count, slotX + (step - g2.getFontMetrics().stringWidth(count)) / 2,
+                        bottom - barH - 6);
+            }
+        }
+    }
+
     private void drawStatCard(Graphics2D g2, int x, int y, int w, int h,
                               String label, String value, Color accent) {
         Theme.fillRound(g2, x, y, w, h, 14, Theme.CARD);
-        // 顶部彩色装饰条
         g2.setColor(accent);
         g2.fillRoundRect(x + 16, y + 14, 22, 4, 2, 2);
         g2.setFont(Theme.font(Font.PLAIN, 13));
@@ -125,24 +176,17 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
         g2.drawString(value, x + 16, y + 76);
     }
 
-    /**
-     * 绘制完成率进度圆环：底环浅灰，进度环按完成率绘制圆弧，
-     * 使用蓝→青渐变色，中心显示百分比数字。
-     */
     private void drawProgressRing(Graphics2D g2, int cx, int cy, int size, double rate) {
         int diameter = size - 28;
         g2.setStroke(new BasicStroke(16f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL));
-        // 底环
-        g2.setColor(new Color(0xE9ECF5));
+        g2.setColor(Theme.FIELD_BG);
         g2.drawOval(cx + 14, cy + 14, diameter, diameter);
-        // 进度环（从顶部顺时针）
         if (rate > 0) {
             g2.setPaint(new GradientPaint(cx, cy, Theme.PRIMARY,
-                    cx + size, cy + size, new Color(0x22B8A6)));
+                    cx + size, cy + size, Theme.ACCENT));
             double angle = 360.0 * Math.min(rate, 1.0);
             g2.drawArc(cx + 14, cy + 14, diameter, diameter, 90, -(int) angle);
         }
-        // 中心文字：百分比 + 标题
         g2.setColor(Theme.TEXT_MAIN);
         g2.setFont(Theme.font(Font.BOLD, 30));
         String pct = (int) Math.round(rate * 100) + "%";
@@ -150,15 +194,11 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
         g2.drawString(pct, cx + size / 2 - fm.stringWidth(pct) / 2 + 14, cy + size / 2 + 4);
         g2.setFont(Theme.font(Font.PLAIN, 13));
         g2.setColor(Theme.TEXT_SUB);
-        g2.drawString("任务完成率", cx + size / 2 - g2.getFontMetrics().stringWidth("任务完成率") / 2 + 14,
+        g2.drawString("任务完成率", cx + size / 2
+                        - g2.getFontMetrics().stringWidth("任务完成率") / 2 + 14,
                 cy + size / 2 + 30);
     }
 
-    /**
-     * 绘制一行横向条形图：左侧标签、中间圆角条、右侧数量。
-     *
-     * @return 条形图底部的 y 坐标（方便连续绘制多行）
-     */
     private int drawHBar(Graphics2D g2, int x, int y, int width,
                          String label, Color color, int count, int total) {
         g2.setFont(Theme.font(Font.PLAIN, 13));
@@ -171,10 +211,9 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
         int barX = x + labelW + 10;
         int barW = Math.max(width - labelW - countW - 20, 60);
         int barH = 12;
-        // 轨道
-        Theme.fillRound(g2, barX, y + 6, barW, barH, 6, new Color(0xEDEFF6));
-        // 数据条（数量为 0 时画一个最小圆点宽度）
-        int fillW = total == 0 ? 0 : Math.max((int) (barW * ((double) count / total)), count > 0 ? 8 : 0);
+        Theme.fillRound(g2, barX, y + 6, barW, barH, 6, Theme.FIELD_BG);
+        int fillW = total == 0 ? 0 : Math.max((int) (barW * ((double) count / total)),
+                count > 0 ? 8 : 0);
         if (fillW > 0) {
             Theme.fillRound(g2, barX, y + 6, fillW, barH, 6, color);
         }
@@ -186,6 +225,6 @@ public class StatsPanel extends JPanel implements TaskChangeListener {
 
     @Override
     public java.awt.Dimension getPreferredSize() {
-        return new java.awt.Dimension(0, 660);
+        return new java.awt.Dimension(0, 900);
     }
 }

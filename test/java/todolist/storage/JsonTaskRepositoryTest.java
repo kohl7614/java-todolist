@@ -1,0 +1,291 @@
+package todolist.storage;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import todolist.exception.TaskStorageException;
+import todolist.model.Priority;
+import todolist.model.Recurrence;
+import todolist.model.Subtask;
+import todolist.model.Task;
+
+class JsonTaskRepositoryTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void roundTripsEveryV2FieldAndWritesVersionTwo() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups);
+        Task first = richTask(1);
+        Task second = new Task.Builder(2).title("回收站")
+                .deleted(true).deletedAt(LocalDateTime.of(2026, 12, 25, 9, 0))
+                .recurrenceParentId(1).build();
+        repository.save(Arrays.asList(first, second));
+
+        assertEquals(Arrays.asList(first, second), repository.load());
+        Map<?, ?> root = (Map<?, ?>) JsonUtil.parse(
+                new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        assertEquals(Double.valueOf(2), root.get("version"));
+        assertEquals(2, ((List<?>) root.get("tasks")).size());
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
+    @Test
+    void migratesLegacyFileAfterExactBackupAndBecomesReadableV2() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        byte[] original = legacyJson().getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups);
+
+        List<Task> loaded = repository.load();
+        assertEquals(3, loaded.size());
+        Task plain = loaded.get(0);
+        assertEquals(LocalDateTime.of(2026, 12, 26, 23, 59), plain.getDueAt());
+        assertFalse(plain.isCompleted());
+        assertEquals(Priority.HIGH, plain.getPriority());
+        assertEquals("学习", plain.getCategory());
+        assertEquals(30, plain.getEstimatedMinutes());
+        assertEquals(Arrays.asList("考试"), plain.getTags());
+        assertEquals(Recurrence.NONE, plain.getRecurrence());
+
+        Task completed = loaded.get(1);
+        assertEquals(Priority.MEDIUM, completed.getPriority());
+        assertTrue(completed.isCompleted());
+        assertNull(completed.getCompletedAt(), "legacy completion time must not be invented");
+        assertEquals("其他", completed.getCategory());
+        assertEquals("", completed.getNote());
+
+        List<Path> backupFiles = listBackups();
+        assertEquals(1, backupFiles.size());
+        assertTrue(backupFiles.get(0).getFileName().toString().startsWith("pre-migration-v1-"));
+        assertArrayEquals(original, Files.readAllBytes(backupFiles.get(0)));
+
+        Map<?, ?> root = (Map<?, ?>) JsonUtil.parse(
+                new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        assertEquals(Double.valueOf(2), root.get("version"));
+        assertEquals(loaded, repository.load());
+    }
+
+    @Test
+    void corruptV2RecordFailsLoudlyAndLeavesFileUntouched() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        Map<String, Object> root = new LinkedHashMap<String, Object>();
+        root.put("version", Integer.valueOf(2));
+        List<Object> tasks = new ArrayList<Object>();
+        tasks.add(taskMap(1));
+        Map<String, Object> broken = taskMap(2);
+        broken.put("priority", "NOT_A_PRIORITY");
+        tasks.add(broken);
+        root.put("tasks", tasks);
+        byte[] original = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+        Files.write(file, original);
+
+        TaskStorageException error = assertThrows(TaskStorageException.class,
+                () -> new JsonTaskRepository(file, backups).load());
+        assertTrue(error.getMessage().contains("第 2 条"), error.getMessage());
+        assertArrayEquals(original, Files.readAllBytes(file));
+        assertFalse(Files.exists(backups));
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
+    @Test
+    void malformedJsonAndUnsupportedVersionFailWithoutMutation() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        byte[] broken = "{\"version\":2,\"tasks\":[".getBytes(StandardCharsets.UTF_8);
+        Files.write(file, broken);
+        assertThrows(TaskStorageException.class, () -> new JsonTaskRepository(file).load());
+        assertArrayEquals(broken, Files.readAllBytes(file));
+
+        byte[] future = "{\"version\":99,\"tasks\":[]}".getBytes(StandardCharsets.UTF_8);
+        Files.write(file, future);
+        assertThrows(TaskStorageException.class, () -> new JsonTaskRepository(file).load());
+        assertArrayEquals(future, Files.readAllBytes(file));
+    }
+
+    @Test
+    void v2ModelInvariantsAreEnforcedOnLoadWithoutTouchingTheFile() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        List<Map<String, Object>> invalidTasks = new ArrayList<Map<String, Object>>();
+
+        Map<String, Object> longTitle = taskMap(1);
+        longTitle.put("title", repeat('x', 51));
+        invalidTasks.add(longTitle);
+
+        Map<String, Object> hugeEstimate = taskMap(1);
+        hugeEstimate.put("estimatedMinutes", Integer.valueOf(99999));
+        invalidTasks.add(hugeEstimate);
+
+        Map<String, Object> recurringWithoutDue = taskMap(1);
+        recurringWithoutDue.put("recurrence", "DAILY");
+        invalidTasks.add(recurringWithoutDue);
+
+        Map<String, Object> blankSubtask = taskMap(1);
+        List<Object> subtasks = new ArrayList<Object>();
+        Map<String, Object> subtask = new LinkedHashMap<String, Object>();
+        subtask.put("title", "  ");
+        subtask.put("completed", Boolean.FALSE);
+        subtasks.add(subtask);
+        blankSubtask.put("subtasks", subtasks);
+        invalidTasks.add(blankSubtask);
+
+        for (Map<String, Object> bad : invalidTasks) {
+            Map<String, Object> root = new LinkedHashMap<String, Object>();
+            root.put("version", Integer.valueOf(2));
+            root.put("tasks", Arrays.<Object>asList(bad));
+            byte[] bytes = JsonUtil.write(root).getBytes(StandardCharsets.UTF_8);
+            Files.write(file, bytes);
+
+            assertThrows(TaskStorageException.class,
+                    () -> new JsonTaskRepository(file, backups).load());
+            assertArrayEquals(bytes, Files.readAllBytes(file));
+        }
+    }
+
+    @Test
+    void oneDailyBackupKeepsTheFirstPreviousContentAndNeverTemporaryFiles() throws Exception {
+        Path file = tempDir.resolve("tasks.json");
+        Path backups = tempDir.resolve("backups");
+        ZoneId zone = ZoneId.systemDefault();
+        Clock clock = Clock.fixed(LocalDate.of(2026, 12, 25).atStartOfDay(zone).toInstant(), zone);
+        JsonTaskRepository repository = new JsonTaskRepository(file, backups, clock);
+        Task one = new Task.Builder(1).title("第一版").build();
+        repository.save(Arrays.asList(one));
+        byte[] beforeSecond = Files.readAllBytes(file);
+
+        repository.save(Arrays.asList(one, new Task.Builder(2).title("第二版").build()));
+        List<Path> daily = backupFiles("daily-tasks-");
+        assertEquals(1, daily.size());
+        assertEquals("daily-tasks-2026-12-25.json", daily.get(0).getFileName().toString());
+        assertArrayEquals(beforeSecond, Files.readAllBytes(daily.get(0)));
+
+        repository.save(Arrays.asList(new Task.Builder(3).title("第三版").build()));
+        assertEquals(1, backupFiles("daily-tasks-").size());
+        assertArrayEquals(beforeSecond, Files.readAllBytes(backupFiles("daily-tasks-").get(0)));
+        assertEquals(1, repository.load().size());
+        assertEquals("第三版", repository.load().get(0).getTitle());
+        assertFalse(hasTempFile(file.getParent()));
+    }
+
+    @Test
+    void missingFileIsAnEmptyRepository() throws Exception {
+        Path file = tempDir.resolve("not-yet.json");
+        JsonTaskRepository repository = new JsonTaskRepository(file);
+        assertTrue(repository.load().isEmpty());
+        assertFalse(Files.exists(file));
+    }
+
+    private Task richTask(int id) {
+        return new Task.Builder(id)
+                .title("复习高数")
+                .note("第三章与错题")
+                .priority(Priority.HIGH)
+                .category("学习")
+                .dueAt(LocalDateTime.of(2026, 12, 26, 15, 30))
+                .completed(false)
+                .createdAt(LocalDateTime.of(2026, 12, 20, 8, 0))
+                .subtasks(Arrays.asList(new Subtask("看例题", true), new Subtask("做习题", false)))
+                .tags(Arrays.asList("学习", "exam"))
+                .recurrence(Recurrence.WEEKLY)
+                .estimatedMinutes(45)
+                .build();
+    }
+
+    private String legacyJson() {
+        return "{"
+                + "\"tasks\":["
+                + "{\"id\":1,\"title\":\"旧任务\",\"note\":\"\",\"priority\":\"HIGH\","
+                + "\"category\":\"学习\",\"dueDate\":\"2026-12-26\",\"completed\":false,"
+                + "\"createdAt\":\"2026-12-01T08:00:00\",\"tags\":[\"考试\"],\"estimatedMinutes\":30},"
+                + "{\"id\":2,\"title\":\"旧已完成\",\"priority\":\"UNKNOWN\","
+                + "\"dueDate\":\"\",\"completed\":true,\"createdAt\":\"2026-12-02T09:00:00\"},"
+                + "{\"id\":3,\"title\":\"只有标题和创建时间\",\"createdAt\":\"2026-12-03T10:00:00\"}"
+                + "]}";
+    }
+
+    private List<Path> listBackups() throws Exception {
+        List<Path> result = new ArrayList<Path>();
+        Path backups = tempDir.resolve("backups");
+        if (!Files.exists(backups)) {
+            return result;
+        }
+        java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(backups);
+        try {
+            for (Path p : stream) {
+                result.add(p);
+            }
+        } finally {
+            stream.close();
+        }
+        return result;
+    }
+
+    private List<Path> backupFiles(String prefix) throws Exception {
+        List<Path> result = new ArrayList<Path>();
+        for (Path p : listBackups()) {
+            if (p.getFileName().toString().startsWith(prefix)) {
+                result.add(p);
+            }
+        }
+        return result;
+    }
+
+    private boolean hasTempFile(Path dir) throws Exception {
+        java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(dir);
+        try {
+            for (Path p : stream) {
+                if (p.getFileName().toString().contains(".tmp-")) {
+                    return true;
+                }
+            }
+        } finally {
+            stream.close();
+        }
+        return false;
+    }
+
+    private Map<String, Object> taskMap(int id) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("id", Integer.valueOf(id));
+        m.put("title", "任务" + id);
+        m.put("priority", "MEDIUM");
+        m.put("completed", Boolean.FALSE);
+        m.put("createdAt", "2026-12-25T10:00:00");
+        m.put("recurrence", "NONE");
+        return m;
+    }
+
+    private static String repeat(char c, int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+}

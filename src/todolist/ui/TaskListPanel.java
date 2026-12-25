@@ -7,19 +7,24 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 
 import todolist.model.Task;
 import todolist.service.TaskChangeListener;
+import todolist.service.TaskChangeSet;
 import todolist.service.TaskService;
 
 /**
  * 任务列表面板：用垂直滚动的卡片列表展示筛选后的任务。
- * <p>实现了 TaskChangeListener 接口（观察者）：任务数据任何变化
- * 都会触发 rebuild()，按当前筛选条件重新生成全部卡片。</p>
+ * <p>实现了 TaskChangeListener 接口（观察者）。变化后用查询结果复用
+ * 未变化的卡片实例，只创建、替换或移除发生变化的卡片。</p>
  */
 public class TaskListPanel extends JPanel implements TaskChangeListener {
 
@@ -63,6 +68,11 @@ public class TaskListPanel extends JPanel implements TaskChangeListener {
     private final java.awt.Window owner;
     /** 承载卡片的内层容器 */
     private final JPanel listBody = new JPanel();
+    /** 上一次显示的卡片，按任务 id 复用，避免整表重建 */
+    private final Map<Integer, TaskCardPanel> cardsById =
+            new LinkedHashMap<Integer, TaskCardPanel>();
+    /** 今日聚焦等视图的附加排序；null 表示沿用服务默认顺序 */
+    private Comparator<Task> sortComparator;
 
     public TaskListPanel(java.awt.Window owner, TaskService service) {
         this.owner = owner;
@@ -90,24 +100,39 @@ public class TaskListPanel extends JPanel implements TaskChangeListener {
         rebuild();
     }
 
-    /** 观察者回调：数据变化时重建整个卡片列表。 */
+    public void setSortComparator(Comparator<Task> sortComparator) {
+        this.sortComparator = sortComparator;
+        rebuild();
+    }
+
+    /** 观察者回调：重新查询顺序，但只替换真正变化的卡片实例。 */
     @Override
-    public void onTasksChanged() {
+    public void onTasksChanged(TaskChangeSet changes) {
         rebuild();
     }
 
     /** 按当前筛选条件重新生成卡片列表。 */
     private void rebuild() {
-        listBody.removeAll();
         List<Task> shown = service.query(currentFilter);
+        if (sortComparator != null) {
+            Collections.sort(shown, sortComparator);
+        }
+        listBody.removeAll();
+        Map<Integer, TaskCardPanel> nextCards = new LinkedHashMap<Integer, TaskCardPanel>();
         for (Task t : shown) {
-            TaskCardPanel card = new TaskCardPanel(t, cardCallback);
+            TaskCardPanel card = cardsById.get(Integer.valueOf(t.getId()));
+            if (card == null || !card.getTask().equals(t)) {
+                card = new TaskCardPanel(t, cardCallback);
+            }
+            nextCards.put(Integer.valueOf(t.getId()), card);
             card.setPreferredSize(new Dimension(0, TaskCardPanel.CARD_HEIGHT));
             card.setMaximumSize(new Dimension(Integer.MAX_VALUE, TaskCardPanel.CARD_HEIGHT));
             listBody.add(card);
             // 卡片之间留 10px 间距（用透明刚性区实现）
             listBody.add(javax.swing.Box.createVerticalStrut(TaskCardPanel.CARD_GAP));
         }
+        cardsById.clear();
+        cardsById.putAll(nextCards);
         if (shown.isEmpty()) {
             // 空状态：添加一个自绘的提示面板占满剩余空间
             listBody.add(new EmptyHintPanel(emptyHint));

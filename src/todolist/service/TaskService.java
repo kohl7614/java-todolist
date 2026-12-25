@@ -1,5 +1,8 @@
 package todolist.service;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -10,58 +13,123 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import todolist.command.AddSubtaskCommand;
+import todolist.command.AddTaskCommand;
+import todolist.command.ClearCompletedCommand;
+import todolist.command.DeleteTaskCommand;
+import todolist.command.EditTaskCommand;
+import todolist.command.EmptyTrashCommand;
+import todolist.command.PurgeTaskCommand;
+import todolist.command.RemoveSubtaskCommand;
+import todolist.command.RestoreTaskCommand;
+import todolist.command.ToggleCompleteCommand;
+import todolist.command.ToggleSubtaskCommand;
 import todolist.exception.TaskStorageException;
 import todolist.exception.TaskValidationException;
 import todolist.filter.TaskFilter;
+import todolist.model.Recurrence;
 import todolist.model.Task;
+import todolist.model.TaskDetails;
 import todolist.storage.TaskRepository;
 
 /**
- * 任务业务服务类：整个系统的「大脑」。
- * <p>职责包括：增删改查任务、数据校验（抛出业务异常）、排序、统计、
- * 调用仓库持久化、以及通过观察者模式通知界面刷新。
- * 业务层只依赖 TaskRepository 接口，不关心存储细节。</p>
+ * 任务内核：应用 TaskCommand、维护快照与撤销/重做历史、产出前后差异事件，
+ * 并将完整快照异步交给 TaskRepository。完全不依赖 Swing。
  */
 public class TaskService {
 
-    /** 任务列表的内存缓存（业务操作都在这份缓存上进行） */
-    private final List<Task> tasks = new ArrayList<Task>();
+    private static final int HISTORY_LIMIT = 100;
 
-    /** 数据存储方案（接口引用，可切换文件/内存等实现） */
+    private static final Comparator<Task> DEFAULT_ORDER = new Comparator<Task>() {
+        @Override
+        public int compare(Task a, Task b) {
+            if (a.isDeleted() != b.isDeleted()) {
+                return a.isDeleted() ? 1 : -1;
+            }
+            if (a.isCompleted() != b.isCompleted()) {
+                return a.isCompleted() ? 1 : -1;
+            }
+            if (!a.isCompleted()) {
+                LocalDateTime da = a.getDueAt();
+                LocalDateTime db = b.getDueAt();
+                if (da == null && db != null) {
+                    return 1;
+                }
+                if (da != null && db == null) {
+                    return -1;
+                }
+                if (da != null) {
+                    int byDue = da.compareTo(db);
+                    if (byDue != 0) {
+                        return byDue;
+                    }
+                }
+                int byPriority = Integer.compare(
+                        a.getPriority().getWeight(), b.getPriority().getWeight());
+                if (byPriority != 0) {
+                    return byPriority;
+                }
+            } else {
+                LocalDateTime ca = a.getCompletedAt();
+                LocalDateTime cb = b.getCompletedAt();
+                if (ca == null && cb != null) {
+                    return 1;
+                }
+                if (ca != null && cb == null) {
+                    return -1;
+                }
+                if (ca != null) {
+                    int byCompleted = cb.compareTo(ca);
+                    if (byCompleted != 0) {
+                        return byCompleted;
+                    }
+                }
+            }
+            int byCreated = b.getCreatedAt().compareTo(a.getCreatedAt());
+            if (byCreated != 0) {
+                return byCreated;
+            }
+            return Integer.compare(a.getId(), b.getId());
+        }
+    };
+
+    private List<Task> tasks = new ArrayList<Task>();
     private final TaskRepository repository;
-
-    /** 注册的界面监听者 */
+    private final Clock clock;
     private final List<TaskChangeListener> listeners = new ArrayList<TaskChangeListener>();
+    private final List<HistoryEntry> undoStack = new ArrayList<HistoryEntry>();
+    private final List<HistoryEntry> redoStack = new ArrayList<HistoryEntry>();
+    private int revision;
 
-    /** 后台持久化线程：单线程顺序执行。文件写入不再占用界面线程（EDT），
-     *  勾选、删除等操作可得到即时反馈，同时保证多次保存按顺序落盘、互不覆盖。 */
     private final ExecutorService persistExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
             Thread t = new Thread(r, "easytodo-persist");
-            t.setDaemon(true);   // 守护线程：不阻止 JVM 正常退出
+            t.setDaemon(true);
             return t;
         }
     });
 
-    /** 保存失败时的回调处理器（由界面层注入，避免业务层直接依赖 Swing 组件） */
     private volatile Consumer<String> saveFailureHandler;
-
-    /** 本次运行期间是否已提示过保存失败（避免连续弹窗打扰用户） */
     private volatile boolean saveFailureWarned;
+    private volatile String lastSaveFailure;
 
-    /**
-     * 创建服务并尝试从仓库加载数据。
-     *
-     * @param repository 存储实现
-     * @throws TaskStorageException 加载失败时抛出，由调用方决定兜底策略
-     */
     public TaskService(TaskRepository repository) throws TaskStorageException {
-        this.repository = repository;
-        this.tasks.addAll(repository.load());
+        this(repository, Clock.systemDefaultZone());
     }
 
-    // ==================== 观察者（监听者）管理 ====================
+    public TaskService(TaskRepository repository, Clock clock) throws TaskStorageException {
+        this.repository = repository;
+        this.clock = clock == null ? Clock.systemDefaultZone() : clock;
+        this.tasks.addAll(repository.load());
+        sortByDefaultRule();
+    }
+
+    public Clock getClock() {
+        return clock;
+    }
+
+    // ==================== 监听者 ====================
 
     public void addChangeListener(TaskChangeListener l) {
         if (l != null && !listeners.contains(l)) {
@@ -73,24 +141,21 @@ public class TaskService {
         listeners.remove(l);
     }
 
-    /**
-     * 数据变化后的处理：先同步通知所有界面监听者（瞬时完成，用户立即看到反馈），
-     * 再把数据快照交给后台线程写盘——磁盘 IO 不再阻塞界面线程。
-     * 写盘前先复制快照，避免「界面线程继续修改任务列表」与
-     * 「后台线程正在写盘」之间的读写竞争。
-     */
-    private void persistAndNotify() {
-        for (TaskChangeListener l : listeners) {
-            l.onTasksChanged();
-        }
+    public void setSaveFailureHandler(Consumer<String> handler) {
+        this.saveFailureHandler = handler;
+    }
+
+    private void notifyAndPersist(TaskChangeSet changeSet) {
         final List<Task> snapshot = new ArrayList<Task>(tasks);
         persistExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
                     repository.save(snapshot);
-                    saveFailureWarned = false;   // 恢复正常后，下次失败会重新提醒
+                    saveFailureWarned = false;
+                    lastSaveFailure = null;
                 } catch (TaskStorageException e) {
+                    lastSaveFailure = e.getMessage();
                     Consumer<String> handler = saveFailureHandler;
                     if (handler != null && !saveFailureWarned) {
                         saveFailureWarned = true;
@@ -99,183 +164,301 @@ public class TaskService {
                 }
             }
         });
-    }
-
-    /** 注册「保存失败」提示回调（由界面层注入弹窗逻辑）。 */
-    public void setSaveFailureHandler(Consumer<String> handler) {
-        this.saveFailureHandler = handler;
-    }
-
-    /** 程序退出前调用：等待尚未完成的保存任务全部落盘，防止最后几次修改丢失。 */
-    public void shutdown() {
-        persistExecutor.shutdown();
-        try {
-            persistExecutor.awaitTermination(3, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();   // 恢复中断标记，交由调用方处理
-        }
-    }
-
-    // ==================== 核心业务操作 ====================
-
-    /**
-     * 新增任务。标题做非空校验，不合法时抛出业务异常。
-     */
-    public Task addTask(String title, String note, todolist.model.Priority priority,
-                        String category, java.time.LocalDate dueDate)
-            throws TaskValidationException, TaskStorageException {
-        validateTitle(title);
-        Task task = new Task(nextId(), title.trim(), note, priority, category, dueDate,
-                false, java.time.LocalDateTime.now());
-        tasks.add(task);
-        persistAndNotify();
-        return task;
-    }
-
-    /**
-     * 用新的任务对象整体替换同编号的旧任务（编辑操作的底层实现）。
-     */
-    public Task updateTask(Task updated) throws TaskValidationException, TaskStorageException {
-        validateTitle(updated.getTitle());
-        int index = indexOf(updated.getId());
-        if (index < 0) {
-            throw new TaskValidationException("要编辑的任务不存在（id=" + updated.getId() + "）");
-        }
-        tasks.set(index, updated);
-        persistAndNotify();
-        return updated;
-    }
-
-    /** 删除指定编号的任务；任务不存在时抛出业务异常。 */
-    public void removeTask(int id) throws TaskValidationException, TaskStorageException {
-        Integer index = indexOf(id);
-        if (index == null || index < 0) {
-            throw new TaskValidationException("要删除的任务不存在（id=" + id + "）");
-        }
-        tasks.remove(index.intValue());
-        persistAndNotify();
-    }
-
-    /** 勾选/取消勾选完成状态：内部生成新任务对象并替换。 */
-    public void toggleComplete(int id) throws TaskValidationException, TaskStorageException {
-        int index = indexOf(id);
-        if (index < 0) {
-            throw new TaskValidationException("任务不存在（id=" + id + "）");
-        }
-        Task old = tasks.get(index);
-        tasks.set(index, old.withCompleted(!old.isCompleted()));
-        persistAndNotify();
-    }
-
-    /** 一键清除所有已完成的任务，返回清除数量。 */
-    public int clearCompleted() throws TaskStorageException {
-        int before = tasks.size();
-        List<Task> remain = new ArrayList<Task>();
-        for (Task t : tasks) {
-            if (!t.isCompleted()) {
-                remain.add(t);
+        for (TaskChangeListener listener : new ArrayList<TaskChangeListener>(listeners)) {
+            try {
+                listener.onTasksChanged(changeSet);
+            } catch (RuntimeException brokenListener) {
+                // 一个视图的异常不能阻止保存，也不能饿死其他观察者。
+                brokenListener.printStackTrace();
             }
         }
-        tasks.clear();
-        tasks.addAll(remain);
-        int removed = before - tasks.size();
-        if (removed > 0) {
-            persistAndNotify();
+    }
+
+    /**
+     * 等待所有已排队的保存任务真正落盘后再返回。关闭阶段不能只等固定几秒，
+     * 否则最后一批已向用户确认的修改可能在后台线程里被截断。
+     */
+    public void shutdown() {
+        persistExecutor.shutdown();
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                if (persistExecutor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) {
+                    break;
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
         }
-        return removed;
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        String failure = lastSaveFailure;
+        if (failure != null) {
+            System.err.println("EasyToDo：退出前仍有保存失败，最近的错误：" + failure);
+        }
+    }
+
+    // ==================== 命令入口 ====================
+
+    private TaskChangeSet execute(TaskCommand command) throws TaskValidationException {
+        List<Task> before = new ArrayList<Task>(tasks);
+        List<Task> after = command.apply(new ArrayList<Task>(before),
+                LocalDateTime.now(clock));
+        sortTasks(after);
+        TaskChangeSet probe = TaskChangeSet.diff(revision + 1,
+                TaskChangeSet.Origin.USER, before, after);
+        if (probe.isEmpty()) {
+            return TaskChangeSet.empty(revision, TaskChangeSet.Origin.USER);
+        }
+        revision++;
+        tasks = after;
+        undoStack.add(new HistoryEntry(command.description(), before, after));
+        while (undoStack.size() > HISTORY_LIMIT) {
+            undoStack.remove(0);
+        }
+        redoStack.clear();
+        TaskChangeSet changeSet = new TaskChangeSet(revision,
+                TaskChangeSet.Origin.USER, probe.getChanges());
+        notifyAndPersist(changeSet);
+        return changeSet;
+    }
+
+    public Task addTask(TaskDetails details) throws TaskValidationException {
+        TaskChangeSet changeSet = execute(new AddTaskCommand(details));
+        for (TaskChange change : changeSet.getChanges()) {
+            if (change.isAdded()) {
+                return change.getAfter();
+            }
+        }
+        throw new IllegalStateException("新增任务没有产生 ADDED 事件");
+    }
+
+    /**
+     * 兼容原界面的新建入口。LocalDate 语义仍是截止日当天 23:59。
+     */
+    public Task addTask(String title, String note, todolist.model.Priority priority,
+                        String category, LocalDate dueDate)
+            throws TaskValidationException {
+        LocalDateTime dueAt = dueDate == null ? null : dueDate.atTime(23, 59);
+        return addTask(new TaskDetails(title, note, priority, category, dueAt,
+                null, null, Recurrence.NONE, 0));
+    }
+
+    public Task editTask(int id, TaskDetails details) throws TaskValidationException {
+        TaskChangeSet changeSet = execute(new EditTaskCommand(id, details));
+        TaskChange change = changeSet.getChangeFor(id);
+        if (change != null && change.getAfter() != null) {
+            return change.getAfter();
+        }
+        Task current = getTaskById(id);
+        if (current == null) {
+            throw new IllegalStateException("编辑任务没有产生可见变化");
+        }
+        return current;
+    }
+
+    /** 兼容旧界面：把已有 Task 的可编辑字段整体写回。 */
+    public Task updateTask(Task updated) throws TaskValidationException {
+        return editTask(updated.getId(), TaskDetails.fromTask(updated));
+    }
+
+    public void removeTask(int id) throws TaskValidationException {
+        execute(new DeleteTaskCommand(id));
+    }
+
+    public void restoreTask(int id) throws TaskValidationException {
+        execute(new RestoreTaskCommand(id));
+    }
+
+    public void purgeTask(int id) throws TaskValidationException {
+        execute(new PurgeTaskCommand(id));
+    }
+
+    public int emptyTrash() throws TaskValidationException {
+        int count = getDeletedTasks().size();
+        if (count == 0) {
+            return 0;
+        }
+        execute(new EmptyTrashCommand());
+        return count;
+    }
+
+    public void toggleComplete(int id) throws TaskValidationException {
+        execute(new ToggleCompleteCommand(id));
+    }
+
+    public int clearCompleted() throws TaskValidationException {
+        int count = 0;
+        for (Task task : tasks) {
+            if (!task.isDeleted() && task.isCompleted()) {
+                count++;
+            }
+        }
+        if (count == 0) {
+            return 0;
+        }
+        execute(new ClearCompletedCommand());
+        return count;
+    }
+
+    public void addSubtask(int taskId, String title) throws TaskValidationException {
+        execute(new AddSubtaskCommand(taskId, title));
+    }
+
+    public void toggleSubtask(int taskId, int index) throws TaskValidationException {
+        execute(new ToggleSubtaskCommand(taskId, index));
+    }
+
+    public void removeSubtask(int taskId, int index) throws TaskValidationException {
+        execute(new RemoveSubtaskCommand(taskId, index));
+    }
+
+    // ==================== 撤销 / 重做 ====================
+
+    public boolean canUndo() {
+        return !undoStack.isEmpty();
+    }
+
+    public boolean canRedo() {
+        return !redoStack.isEmpty();
+    }
+
+    public String undoDescription() {
+        return undoStack.isEmpty() ? null : undoStack.get(undoStack.size() - 1).description;
+    }
+
+    public String redoDescription() {
+        return redoStack.isEmpty() ? null : redoStack.get(redoStack.size() - 1).description;
+    }
+
+    public boolean undo() {
+        if (undoStack.isEmpty()) {
+            return false;
+        }
+        HistoryEntry entry = undoStack.remove(undoStack.size() - 1);
+        switchSnapshot(entry.before, TaskChangeSet.Origin.UNDO);
+        redoStack.add(entry);
+        return true;
+    }
+
+    public boolean redo() {
+        if (redoStack.isEmpty()) {
+            return false;
+        }
+        HistoryEntry entry = redoStack.remove(redoStack.size() - 1);
+        switchSnapshot(entry.after, TaskChangeSet.Origin.REDO);
+        undoStack.add(entry);
+        while (undoStack.size() > HISTORY_LIMIT) {
+            undoStack.remove(0);
+        }
+        return true;
+    }
+
+    private void switchSnapshot(List<Task> target, TaskChangeSet.Origin origin) {
+        List<Task> before = new ArrayList<Task>(tasks);
+        List<Task> after = new ArrayList<Task>(target);
+        sortTasks(after);
+        revision++;
+        tasks = after;
+        TaskChangeSet changeSet = TaskChangeSet.diff(revision, origin, before, after);
+        notifyAndPersist(changeSet);
     }
 
     // ==================== 查询、排序与统计 ====================
 
-    /** 返回全部任务的只读视图。 */
+    /** 所有未删除任务（保持当前默认排序）的只读快照。 */
     public List<Task> getAllTasks() {
-        return Collections.unmodifiableList(tasks);
+        List<Task> result = new ArrayList<Task>();
+        for (Task task : tasks) {
+            if (!task.isDeleted()) {
+                result.add(task);
+            }
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    /** 回收站中的任务，最近删除的在前。 */
+    public List<Task> getDeletedTasks() {
+        List<Task> result = new ArrayList<Task>();
+        for (Task task : tasks) {
+            if (task.isDeleted()) {
+                result.add(task);
+            }
+        }
+        Collections.sort(result, new Comparator<Task>() {
+            @Override
+            public int compare(Task a, Task b) {
+                LocalDateTime da = a.getDeletedAt();
+                LocalDateTime db = b.getDeletedAt();
+                if (da == null && db != null) {
+                    return 1;
+                }
+                if (da != null && db == null) {
+                    return -1;
+                }
+                if (da != null) {
+                    int byDeleted = db.compareTo(da);
+                    if (byDeleted != 0) {
+                        return byDeleted;
+                    }
+                }
+                return Integer.compare(a.getId(), b.getId());
+            }
+        });
+        return Collections.unmodifiableList(result);
+    }
+
+    /** 按 id 查任意状态的任务，供界面与调试使用；找不到返回 null。 */
+    public Task getTaskById(int id) {
+        for (Task task : tasks) {
+            if (task.getId() == id) {
+                return task;
+            }
+        }
+        return null;
     }
 
     /**
-     * 按筛选规则查询任务。
-     *
-     * @param filter 筛选器；传入 null 表示不做筛选
-     * @return 通过筛选的任务副本（对副本排序不影响原数据）
+     * 按筛选规则查询未删除任务。返回新列表，界面可自行附加排序。
      */
     public List<Task> query(TaskFilter filter) {
         List<Task> result = new ArrayList<Task>();
-        for (Task t : tasks) {
-            if (filter == null || filter.accept(t)) {   // 多态分派到具体子类
-                result.add(t);
+        for (Task task : tasks) {
+            if (!task.isDeleted() && (filter == null || filter.accept(task))) {
+                result.add(task);
             }
         }
         return result;
     }
 
-    /**
-     * 智能排序：未完成的在前、已完成的在后；未完成的再按
-     * 「截止日期近的优先 -> 优先级高的优先 -> 新创建的优先」排列。
-     */
-    public void sortByDefaultRule() {
-        Collections.sort(tasks, new Comparator<Task>() {
-            @Override
-            public int compare(Task a, Task b) {
-                if (a.isCompleted() != b.isCompleted()) {
-                    return a.isCompleted() ? 1 : -1;      // 未完成的排前面
-                }
-                if (!a.isCompleted()) {
-                    // 都未完成：先比截止日期（无期限的排最后）
-                    java.time.LocalDate da = a.getDueDate();
-                    java.time.LocalDate db = b.getDueDate();
-                    if (da == null && db != null) return 1;
-                    if (da != null && db == null) return -1;
-                    if (da != null && db != null && !da.equals(db)) {
-                        return da.isBefore(db) ? -1 : 1;
-                    }
-                    // 截止日期相同（或都无）：优先级高的在前
-                    int byPriority = Integer.compare(
-                            a.getPriority().getWeight(), b.getPriority().getWeight());
-                    if (byPriority != 0) {
-                        return byPriority;
-                    }
-                }
-                // 最后按创建时间倒序（新的在前）
-                return b.getCreatedAt().compareTo(a.getCreatedAt());
-            }
-        });
-    }
-
-    /** 统计任务的整体完成情况（计算逻辑封装在 TaskStats 中）。 */
     public TaskStats statistics() {
-        return new TaskStats(getAllTasks());
+        return new TaskStats(getAllTasks(), LocalDateTime.now(clock));
     }
 
-    // ==================== 内部辅助方法 ====================
-
-    /** 生成下一个可用编号：当前最大编号 + 1。 */
-    private int nextId() {
-        int max = 0;
-        for (Task t : tasks) {
-            if (t.getId() > max) {
-                max = t.getId();
-            }
-        }
-        return max + 1;
+    /** 最近 days 天（含今天）的未删除任务完成趋势。 */
+    public CompletionTrend completionTrend(int days) {
+        return CompletionTrend.lastDays(getAllTasks(), days, LocalDate.now(clock));
     }
 
-    /** 按编号查找任务在列表中的下标，找不到返回 -1。 */
-    private int indexOf(int id) {
-        for (int i = 0; i < tasks.size(); i++) {
-            if (tasks.get(i).getId() == id) {
-                return i;
-            }
-        }
-        return -1;
+    /** 默认排序：未完成在前、截止近/优先级高/新创建在前；删除放最后。 */
+    public void sortByDefaultRule() {
+        sortTasks(tasks);
     }
 
-    /** 标题校验：去掉首尾空白后不能为空，长度不超过 50 个字符。 */
-    private void validateTitle(String title) throws TaskValidationException {
-        if (title == null || title.trim().isEmpty()) {
-            throw new TaskValidationException("任务标题不能为空，请填写后再保存！");
-        }
-        if (title.trim().length() > 50) {
-            throw new TaskValidationException("任务标题不能超过 50 个字符！");
+    private static void sortTasks(List<Task> list) {
+        Collections.sort(list, DEFAULT_ORDER);
+    }
+
+    private static final class HistoryEntry {
+        final String description;
+        final List<Task> before;
+        final List<Task> after;
+
+        HistoryEntry(String description, List<Task> before, List<Task> after) {
+            this.description = description;
+            this.before = Collections.unmodifiableList(new ArrayList<Task>(before));
+            this.after = Collections.unmodifiableList(new ArrayList<Task>(after));
         }
     }
 }

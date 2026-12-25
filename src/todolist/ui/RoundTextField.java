@@ -26,9 +26,16 @@ public class RoundTextField extends javax.swing.JComponent {
     private final String placeholder;
     /** 每次输入内容变化后的回调（用于实时搜索） */
     private Runnable onChanged;
+    /** 左侧是否显示放大镜（搜索框显示，快捷输入框隐藏） */
+    private final boolean showIcon;
 
     public RoundTextField(String placeholder) {
+        this(placeholder, true);
+    }
+
+    public RoundTextField(String placeholder, boolean showIcon) {
         this.placeholder = placeholder;
+        this.showIcon = showIcon;
         setLayout(new BorderLayout());
         setOpaque(false);
 
@@ -63,6 +70,24 @@ public class RoundTextField extends javax.swing.JComponent {
         });
     }
 
+    /** 注册回车提交回调。 */
+    public void onSubmit(Runnable callback) {
+        final Runnable action = callback;
+        field.addActionListener(new java.awt.event.ActionListener() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (action != null) {
+                    action.run();
+                }
+            }
+        });
+    }
+
+    /** 把键盘焦点放到内部输入框。 */
+    public boolean focusInput() {
+        return field.requestFocusInWindow();
+    }
+
     /** 取得当前输入文本（去首尾空白）。 */
     public String getTextTrimmed() {
         return field.getText().trim();
@@ -92,11 +117,15 @@ public class RoundTextField extends javax.swing.JComponent {
             java.awt.FontMetrics fm = g2.getFontMetrics();
             int ty = (getHeight() - fm.getHeight()) / 2 + fm.getAscent();
             // 矢量放大镜：小圆 + 手柄
-            g2.setStroke(new java.awt.BasicStroke(1.6f, java.awt.BasicStroke.CAP_ROUND,
-                    java.awt.BasicStroke.JOIN_ROUND));
-            g2.drawOval(12, getHeight() / 2 - 8, 9, 9);
-            g2.drawLine(20, getHeight() / 2 + 2, 24, getHeight() / 2 + 6);
-            g2.drawString(placeholder, 32, ty);
+            if (showIcon) {
+                g2.setStroke(new java.awt.BasicStroke(1.6f, java.awt.BasicStroke.CAP_ROUND,
+                        java.awt.BasicStroke.JOIN_ROUND));
+                g2.drawOval(12, getHeight() / 2 - 8, 9, 9);
+                g2.drawLine(20, getHeight() / 2 + 2, 24, getHeight() / 2 + 6);
+                g2.drawString(placeholder, 32, ty);
+            } else {
+                g2.drawString(placeholder, 12, ty);
+            }
         }
         g2.dispose();
         super.paintComponent(g);
