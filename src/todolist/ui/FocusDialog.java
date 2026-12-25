@@ -22,8 +22,12 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.Timer;
 
+import java.time.LocalDateTime;
+
+import todolist.model.FocusSession;
 import todolist.model.Task;
 import todolist.service.TaskService;
+import todolist.storage.FocusHistoryStore;
 import todolist.smart.FocusTimer;
 
 /**
@@ -35,6 +39,8 @@ public class FocusDialog extends JDialog {
     private static final int[] MINUTES = {5, 10, 15, 25, 30, 45, 60, 90};
 
     private final TaskService service;
+    private final FocusHistoryStore historyStore;
+    private final List<Task> focusTasks = new ArrayList<Task>();
     private final FocusTimer timer = new FocusTimer();
     private final JLabel timeLabel = new JLabel("25:00", JLabel.CENTER);
     private final JLabel stateLabel = new JLabel("准备开始", JLabel.CENTER);
@@ -43,10 +49,20 @@ public class FocusDialog extends JDialog {
     private final PillButton mainButton = new PillButton("开始专注");
     private final PillButton resetButton = new PillButton("重置", false);
     private final Timer ticker;
+    private int activeTaskId;
+    private String activeTaskTitle = "";
+    private LocalDateTime activeStartedAt;
+    private int activePlannedSeconds;
 
     public FocusDialog(Window owner, TaskService service) {
+        this(owner, service, FocusHistoryStore.inMemory());
+    }
+
+    public FocusDialog(Window owner, TaskService service, FocusHistoryStore historyStore) {
         super(owner, "专注计时", java.awt.Dialog.ModalityType.MODELESS);
         this.service = service;
+        this.historyStore = historyStore == null
+                ? FocusHistoryStore.inMemory() : historyStore;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setSize(390, 330);
         setLocationRelativeTo(owner);
@@ -85,11 +101,10 @@ public class FocusDialog extends JDialog {
             }
         }
         for (Task task : candidates) {
+            focusTasks.add(task);
             taskCombo.addItem(task.getTitle());
         }
-        if (candidates.isEmpty()) {
-            taskCombo.addItem("自由专注");
-        }
+        taskCombo.addItem("自由专注");
         styleCombo(taskCombo);
         taskCombo.setPreferredSize(new Dimension(220, 28));
         taskRow.add(taskCombo);
@@ -155,6 +170,7 @@ public class FocusDialog extends JDialog {
         FocusTimer.State state = timer.getState();
         if (state == FocusTimer.State.IDLE || state == FocusTimer.State.FINISHED) {
             int minutes = ((Integer) minutesCombo.getSelectedItem()).intValue();
+            captureActiveTarget(minutes);
             timer.start(minutes * 60, now);
         } else if (state == FocusTimer.State.RUNNING) {
             timer.pause(now);
@@ -193,10 +209,37 @@ public class FocusDialog extends JDialog {
         minutesCombo.setEnabled(editable);
         taskCombo.setEnabled(editable);
         if (justFinished) {
+            recordCompletedSession();
             Toolkit.getDefaultToolkit().beep();
-            JOptionPane.showMessageDialog(this, "专注完成，休息一下吧。", "专注结束",
-                    JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this,
+                    "专注完成，休息一下吧。\n已记入专注历史："
+                            + timer.getTotalSeconds() / 60 + " 分钟 · "
+                            + activeTaskTitle,
+                    "专注结束", JOptionPane.INFORMATION_MESSAGE);
         }
+    }
+
+    private void captureActiveTarget(int minutes) {
+        int index = taskCombo.getSelectedIndex();
+        if (index >= 0 && index < focusTasks.size()) {
+            Task task = focusTasks.get(index);
+            activeTaskId = task.getId();
+            activeTaskTitle = task.getTitle();
+        } else {
+            activeTaskId = 0;
+            activeTaskTitle = "自由专注";
+        }
+        activeStartedAt = LocalDateTime.now(service.getClock());
+        activePlannedSeconds = minutes * 60;
+    }
+
+    private void recordCompletedSession() {
+        int focusedSeconds = timer.getTotalSeconds();
+        LocalDateTime completedAt = LocalDateTime.now(service.getClock());
+        LocalDateTime startedAt = activeStartedAt == null
+                ? completedAt.minusSeconds(focusedSeconds) : activeStartedAt;
+        historyStore.append(new FocusSession(activeTaskId, activeTaskTitle,
+                activePlannedSeconds, focusedSeconds, startedAt, completedAt));
     }
 
     @Override

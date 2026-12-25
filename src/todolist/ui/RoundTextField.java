@@ -43,6 +43,7 @@ public class RoundTextField extends javax.swing.JComponent {
         field.setOpaque(false);
         field.setFont(Theme.font(java.awt.Font.PLAIN, 13));
         field.setForeground(Theme.TEXT_MAIN);
+        field.getAccessibleContext().setAccessibleName(placeholder);
         add(field, BorderLayout.CENTER);
 
         // 失去焦点时刷新一次，保证占位文字正确显隐

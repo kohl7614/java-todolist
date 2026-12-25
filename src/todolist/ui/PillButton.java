@@ -11,9 +11,17 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
+import javax.swing.AbstractAction;
+import javax.swing.KeyStroke;
 import javax.swing.JComponent;
 
 /**
@@ -82,6 +90,46 @@ public class PillButton extends JComponent {
             }
         };
         addMouseListener(ma);
+        setFocusable(true);
+        getAccessibleContext().setAccessibleName(text);
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0),
+                "activate");
+        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0),
+                "activate");
+        getActionMap().put("activate", new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                fireActions();
+            }
+        });
+        addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                repaint();
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                repaint();
+            }
+        });
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) {
+            accessibleContext = new AccessibleJComponent() {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                public AccessibleRole getAccessibleRole() {
+                    return AccessibleRole.PUSH_BUTTON;
+                }
+            };
+        }
+        return accessibleContext;
     }
 
     /** 注册点击回调（可以使用 lambda）。 */
@@ -112,7 +160,14 @@ public class PillButton extends JComponent {
 
     public void setText(String text) {
         this.text = text;
+        getAccessibleContext().setAccessibleName(text);
         repaint();
+    }
+
+    @Override
+    public void setToolTipText(String text) {
+        super.setToolTipText(text);
+        getAccessibleContext().setAccessibleDescription(text);
     }
 
     @Override
@@ -135,8 +190,11 @@ public class PillButton extends JComponent {
             g2.setColor(Theme.TEXT_DONE);
         } else if (primary) {
             // 主按钮：渐变蓝底；悬停加深、按下再加深
-            Color c1 = pressed ? Theme.PRIMARY_DARK : (hover ? Theme.PRIMARY : Theme.PRIMARY);
-            g2.setPaint(new GradientPaint(0, 0, c1, w, h, pressed ? c1 : Theme.PRIMARY_DARK));
+            boolean emphasized = pressed || isFocusOwner();
+            Color c1 = emphasized ? Theme.PRIMARY_DARK
+                    : (hover ? Theme.PRIMARY : Theme.PRIMARY);
+            g2.setPaint(new GradientPaint(0, 0, c1, w, h,
+                    emphasized ? c1 : Theme.PRIMARY_DARK));
             g2.fillRoundRect(0, 0, w, h, h, h);
             g2.setColor(Color.WHITE);
         } else {
@@ -152,6 +210,11 @@ public class PillButton extends JComponent {
         int ty = (h - fm.getHeight()) / 2 + fm.getAscent();
         g2.setFont(Theme.font(primary ? Font.BOLD : Font.PLAIN, 13));
         g2.drawString(text, tx, ty);
+        if (isFocusOwner()) {
+            g2.setColor(primary ? Color.WHITE : Theme.PRIMARY);
+            g2.setStroke(new java.awt.BasicStroke(2f));
+            g2.drawRoundRect(1, 1, w - 3, h - 3, h - 2, h - 2);
+        }
         g2.dispose();
     }
 }

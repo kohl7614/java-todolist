@@ -15,6 +15,8 @@ import java.awt.RenderingHints;
 import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -28,6 +30,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.prefs.Preferences;
 
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
 import javax.swing.AbstractAction;
 import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
@@ -35,6 +39,7 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.InputMap;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -63,6 +68,7 @@ import todolist.service.TaskChangeSet;
 import todolist.service.TaskService;
 import todolist.smart.NaturalLanguageParser;
 import todolist.smart.ParsedInput;
+import todolist.storage.FocusHistoryStore;
 
 /**
  * 主窗口：把命令事件内核接到所有视图、快捷键、撤销提示条与通知上。
@@ -75,6 +81,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     private final TaskService service;
     private final ReminderMonitor reminderMonitor;
     private final ReminderNotifier reminderNotifier;
+    private final FocusHistoryStore focusHistoryStore;
     private final NaturalLanguageParser quickParser;
 
     private TaskListPanel taskListPanel;
@@ -117,12 +124,19 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     private boolean listenersAttached;
 
     public MainFrame(TaskService service) {
-        this(service, new ReminderMonitor());
+        this(service, new ReminderMonitor(), FocusHistoryStore.inMemory());
     }
 
     public MainFrame(TaskService service, ReminderMonitor reminderMonitor) {
+        this(service, reminderMonitor, FocusHistoryStore.inMemory());
+    }
+
+    public MainFrame(TaskService service, ReminderMonitor reminderMonitor,
+                     FocusHistoryStore focusHistoryStore) {
         this.service = service;
         this.reminderMonitor = reminderMonitor == null ? new ReminderMonitor() : reminderMonitor;
+        this.focusHistoryStore = focusHistoryStore == null
+                ? FocusHistoryStore.inMemory() : focusHistoryStore;
         this.reminderNotifier = new SwingReminderNotifier(new ReminderSnoozeHandler() {
             @Override
             public void onSnooze(Reminder reminder, int minutes) {
@@ -201,6 +215,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         NavButton agentNav = new NavButton("任务管家 Agent", Icon.SPARK);
         navQuadrants = new NavButton("四象限", Icon.GRID);
         navStats = new NavButton("统计分析", Icon.BARS);
+        NavButton reviewNav = new NavButton("周复盘", Icon.WEEKLY);
         navTrash = new NavButton("回收站", Icon.TRASH);
 
         addNavAction(navAll, new Runnable() {
@@ -254,6 +269,12 @@ public class MainFrame extends JFrame implements TaskChangeListener {
                 showAux(navStats, "统计分析", "stats");
             }
         });
+        addNavAction(reviewNav, new Runnable() {
+            @Override
+            public void run() {
+                openWeeklyReview();
+            }
+        });
         addNavAction(navTrash, new Runnable() {
             @Override
             public void run() {
@@ -269,6 +290,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         sidebar.add(agentNav);
         sidebar.add(navQuadrants);
         sidebar.add(navStats);
+        sidebar.add(reviewNav);
         sidebar.add(navTrash);
 
         sidebar.add(Box.createVerticalStrut(12));
@@ -319,7 +341,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.4");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.5");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -452,7 +474,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         focusButton.onClick(new Runnable() {
             @Override
             public void run() {
-                new FocusDialog(MainFrame.this, service).setVisible(true);
+                openFocusDialog();
             }
         });
         rightTools.add(focusButton);
@@ -650,7 +672,8 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         statusBar.add(statusLabel, BorderLayout.WEST);
         JLabel tip = new JLabel(shortcutLabel('N') + " 新建 · "
                 + shortcutLabel('F') + " 搜索 · " + shortcutLabel('Z') + " 撤销 · "
-                + shortcutLabel('D') + " 切换主题");
+                + shortcutLabel('D') + " 主题 · " + shortcutShiftLabel('F') + " 专注 · "
+                + shortcutShiftLabel('R') + " 周复盘 · F1 帮助");
         tip.setFont(Theme.font(Font.PLAIN, 12));
         tip.setForeground(Theme.TEXT_DONE);
         statusBar.add(tip, BorderLayout.EAST);
@@ -1087,6 +1110,14 @@ public class MainFrame extends JFrame implements TaskChangeListener {
 
     // ==================== 快捷键与主题 ====================
 
+    private void openFocusDialog() {
+        new FocusDialog(this, service, focusHistoryStore).setVisible(true);
+    }
+
+    private void openWeeklyReview() {
+        new WeeklyReviewDialog(this, service, focusHistoryStore).setVisible(true);
+    }
+
     private void installShortcuts() {
         int mask = menuShortcutMask();
         InputMap inputMap = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
@@ -1133,6 +1164,72 @@ public class MainFrame extends JFrame implements TaskChangeListener {
                         toggleTheme();
                     }
                 });
+        bindShortcut(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_F,
+                        mask | InputEvent.SHIFT_DOWN_MASK), "focusTimer", new Runnable() {
+                    @Override
+                    public void run() {
+                        openFocusDialog();
+                    }
+                });
+        bindShortcut(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_R,
+                        mask | InputEvent.SHIFT_DOWN_MASK), "weeklyReview", new Runnable() {
+                    @Override
+                    public void run() {
+                        openWeeklyReview();
+                    }
+                });
+        bindShortcut(inputMap, actionMap, KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0),
+                "shortcutHelp", new Runnable() {
+                    @Override
+                    public void run() {
+                        showShortcutHelp();
+                    }
+                });
+    }
+
+    private void showShortcutHelp() {
+        boolean mac = menuShortcutMask() == InputEvent.META_DOWN_MASK;
+        String mod = mac ? "⌘" : "Ctrl+";
+        String shift = mac ? "⇧" : "Shift+";
+        String html = "<html><body style='font-family:sans-serif'>"
+                + "<h3>快捷键</h3>"
+                + "<table cellpadding='4'>"
+                + row(mod + "N", "新建任务")
+                + row(mod + "F", "搜索")
+                + row(mod + "Z", "撤销")
+                + row(shift + mod + "Z", "重做")
+                + row(mod + "Y", "重做（Windows/Linux）")
+                + row(mod + "D", "切换深色 / 浅色主题")
+                + row(shift + mod + "F", "打开专注计时")
+                + row(shift + mod + "R", "打开周复盘")
+                + row("F1", "打开这份快捷键帮助")
+                + "</table><p>键盘：Tab / Shift+Tab 在按钮、导航和任务卡片间移动焦点；"
+                + "Enter 或空格激活按钮；任务卡片上空格切换完成（批量模式为选择），"
+                + "非批量模式下 Enter 编辑，Delete 删除。</p>"
+                + "<p>读屏：自绘控件均带 accessible name；任务卡片会读出标题、状态、"
+                + "优先级与截止时间。</p></body></html>";
+        JOptionPane pane = new JOptionPane(html, JOptionPane.INFORMATION_MESSAGE);
+        final JDialog dialog = pane.createDialog(this, "快捷键与键盘操作");
+        AbstractAction close = new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                dialog.dispose();
+            }
+        };
+        dialog.getRootPane().registerKeyboardAction(close,
+                KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.getRootPane().registerKeyboardAction(close,
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.setVisible(true);
+        dialog.dispose();
+    }
+
+    private static String row(String key, String description) {
+        return "<tr><td><b>" + key + "</b></td><td>" + description + "</td></tr>";
     }
 
     private void bindShortcut(InputMap inputMap, ActionMap actionMap,
@@ -1150,6 +1247,10 @@ public class MainFrame extends JFrame implements TaskChangeListener {
 
     private String shortcutLabel(char key) {
         return (menuShortcutMask() == InputEvent.META_DOWN_MASK ? "⌘" : "Ctrl+") + key;
+    }
+
+    private String shortcutShiftLabel(char key) {
+        return (menuShortcutMask() == InputEvent.META_DOWN_MASK ? "⇧⌘" : "Ctrl+Shift+") + key;
     }
 
     private int menuShortcutMask() {
@@ -1171,7 +1272,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         } catch (Exception ignored) {
             // 没有 Preferences 权限时仍切换本次运行主题
         }
-        MainFrame next = new MainFrame(service, reminderMonitor);
+        MainFrame next = new MainFrame(service, reminderMonitor, focusHistoryStore);
         next.setVisible(true);
         dispose();
     }
@@ -1288,7 +1389,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
     // ==================== 自绘导航按钮 ====================
 
     private enum Icon {
-        LIST, CIRCLE, CHECK, BARS, DOT, TODAY, SPARK, GRID, TRASH
+        LIST, CIRCLE, CHECK, BARS, DOT, TODAY, SPARK, GRID, TRASH, WEEKLY
     }
 
     private class NavButton extends JComponent {
@@ -1314,6 +1415,33 @@ public class MainFrame extends JFrame implements TaskChangeListener {
             setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
             setPreferredSize(new Dimension(200, 36));
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setFocusable(true);
+            getAccessibleContext().setAccessibleName(text);
+            getInputMap(WHEN_FOCUSED).put(
+                    KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "activate");
+            getInputMap(WHEN_FOCUSED).put(
+                    KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "activate");
+            getActionMap().put("activate", new AbstractAction() {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    for (Runnable action : new ArrayList<Runnable>(actions)) {
+                        action.run();
+                    }
+                }
+            });
+            addFocusListener(new FocusAdapter() {
+                @Override
+                public void focusGained(FocusEvent e) {
+                    repaint();
+                }
+
+                @Override
+                public void focusLost(FocusEvent e) {
+                    repaint();
+                }
+            });
             addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
@@ -1336,12 +1464,29 @@ public class MainFrame extends JFrame implements TaskChangeListener {
             });
         }
 
+        @Override
+        public AccessibleContext getAccessibleContext() {
+            if (accessibleContext == null) {
+                accessibleContext = new AccessibleJComponent() {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    public AccessibleRole getAccessibleRole() {
+                        return AccessibleRole.PAGE_TAB;
+                    }
+                };
+            }
+            return accessibleContext;
+        }
+
         void onClick(Runnable action) {
             actions.add(action);
         }
 
         void setSelected(boolean value) {
             selected = value;
+            getAccessibleContext().setAccessibleDescription(
+                    value ? "当前视图" : "按 Enter 或空格打开");
             repaint();
         }
 
@@ -1368,6 +1513,11 @@ public class MainFrame extends JFrame implements TaskChangeListener {
             g2.setFont(Theme.font(selected ? Font.BOLD : Font.PLAIN, 14));
             g2.setColor(fg);
             g2.drawString(text, 52, h / 2 + 5);
+            if (isFocusOwner()) {
+                g2.setColor(Theme.PRIMARY);
+                g2.setStroke(new java.awt.BasicStroke(2f));
+                g2.drawRoundRect(4, 2, w - 9, h - 5, 10, 10);
+            }
             g2.dispose();
         }
 
@@ -1418,6 +1568,14 @@ public class MainFrame extends JFrame implements TaskChangeListener {
                     g2.drawRect(x + 3, cy - 3, 11, 10);
                     g2.drawLine(x + 1, cy - 5, x + 15, cy - 5);
                     g2.drawLine(x + 6, cy - 7, x + 10, cy - 7);
+                    break;
+                case WEEKLY:
+                    g2.drawRoundRect(x + 1, cy - 7, 15, 15, 3, 3);
+                    g2.drawLine(x + 1, cy - 1, x + 16, cy - 1);
+                    g2.fillRect(x + 5, cy - 10, 2, 4);
+                    g2.fillRect(x + 11, cy - 10, 2, 4);
+                    g2.fillOval(x + 5, cy + 3, 2, 2);
+                    g2.fillOval(x + 10, cy + 3, 2, 2);
                     break;
                 default:
                     break;
