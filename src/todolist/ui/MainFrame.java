@@ -341,7 +341,7 @@ public class MainFrame extends JFrame implements TaskChangeListener {
         footerButtons.add(themeButton);
         footerButtons.add(dataButton);
         sidebar.add(footerButtons);
-        JLabel ver = new JLabel("  Java 课程设计 · v2.6");
+        JLabel ver = new JLabel("  Java 课程设计 · v2.7");
         ver.setFont(Theme.font(Font.PLAIN, 11));
         ver.setForeground(Theme.TEXT_DONE);
         ver.setAlignmentX(Component.CENTER_ALIGNMENT);
