@@ -31,8 +31,9 @@ public class Task {
     private final LocalDateTime completedAt;
     private final List<Subtask> subtasks;
     private final List<String> tags;
-    private final Recurrence recurrence;
+    private final RecurrenceRule recurrenceRule;
     private final int estimatedMinutes;
+    private final int remindBeforeMinutes;
     private final boolean deleted;
     private final LocalDateTime deletedAt;
     private final int recurrenceParentId;
@@ -47,15 +48,15 @@ public class Task {
                 dueDate == null ? null : dueDate.atTime(23, 59), completed,
                 createdAt, null,
                 Collections.<Subtask>emptyList(), Collections.<String>emptyList(),
-                Recurrence.NONE, 0, false, null, 0);
+                RecurrenceRule.simple(Recurrence.NONE), 0, 0, false, null, 0);
     }
 
     private Task(int id, String title, String note, Priority priority,
                  String category, LocalDateTime dueAt, boolean completed,
                  LocalDateTime createdAt, LocalDateTime completedAt,
-                 List<Subtask> subtasks, List<String> tags, Recurrence recurrence,
-                 int estimatedMinutes, boolean deleted, LocalDateTime deletedAt,
-                 int recurrenceParentId) {
+                 List<Subtask> subtasks, List<String> tags, RecurrenceRule recurrenceRule,
+                 int estimatedMinutes, int remindBeforeMinutes, boolean deleted,
+                 LocalDateTime deletedAt, int recurrenceParentId) {
         this.id = id;
         this.title = title == null ? "" : title;
         this.note = note == null ? "" : note;
@@ -67,8 +68,10 @@ public class Task {
         this.completedAt = completedAt;
         this.subtasks = copySubtasks(subtasks);
         this.tags = copyStrings(tags);
-        this.recurrence = recurrence == null ? Recurrence.NONE : recurrence;
+        this.recurrenceRule = recurrenceRule == null
+                ? RecurrenceRule.simple(Recurrence.NONE) : recurrenceRule;
         this.estimatedMinutes = estimatedMinutes;
+        this.remindBeforeMinutes = remindBeforeMinutes;
         this.deleted = deleted;
         this.deletedAt = deletedAt;
         this.recurrenceParentId = recurrenceParentId;
@@ -87,8 +90,9 @@ public class Task {
                 .completedAt(completedAt)
                 .subtasks(subtasks)
                 .tags(tags)
-                .recurrence(recurrence)
+                .recurrenceRule(recurrenceRule)
                 .estimatedMinutes(estimatedMinutes)
+                .remindBeforeMinutes(remindBeforeMinutes)
                 .deleted(deleted)
                 .deletedAt(deletedAt)
                 .recurrenceParentId(recurrenceParentId);
@@ -123,12 +127,12 @@ public class Task {
      * 子任务重置为未完成，完成/删除状态清空，新任务 id 由调用方传入。
      */
     public Task nextOccurrence(int newId, LocalDateTime now) {
-        if (recurrence == Recurrence.NONE || dueAt == null) {
+        if (!recurrenceRule.repeats() || dueAt == null) {
             return null;
         }
-        LocalDateTime next = recurrence.next(dueAt);
+        LocalDateTime next = recurrenceRule.next(dueAt);
         while (next != null && !next.isAfter(now)) {
-            LocalDateTime after = recurrence.next(next);
+            LocalDateTime after = recurrenceRule.next(next);
             if (after == null) {
                 return null;
             }
@@ -152,8 +156,9 @@ public class Task {
                 .completedAt(null)
                 .subtasks(reset)
                 .tags(tags)
-                .recurrence(recurrence)
+                .recurrenceRule(recurrenceRule)
                 .estimatedMinutes(estimatedMinutes)
+                .remindBeforeMinutes(remindBeforeMinutes)
                 .deleted(false)
                 .deletedAt(null)
                 .recurrenceParentId(id)
@@ -265,11 +270,31 @@ public class Task {
     }
 
     public Recurrence getRecurrence() {
-        return recurrence;
+        return recurrenceRule.getFrequency();
+    }
+
+    public RecurrenceRule getRecurrenceRule() {
+        return recurrenceRule;
+    }
+
+    public int getRecurrenceInterval() {
+        return recurrenceRule.getInterval();
+    }
+
+    public java.util.List<Integer> getRecurrenceWeekdays() {
+        return recurrenceRule.getWeekdays();
+    }
+
+    public LocalDate getRecurrenceUntil() {
+        return recurrenceRule.getUntil();
     }
 
     public int getEstimatedMinutes() {
         return estimatedMinutes;
+    }
+
+    public int getRemindBeforeMinutes() {
+        return remindBeforeMinutes;
     }
 
     public boolean isDeleted() {
@@ -324,7 +349,8 @@ public class Task {
                 && Objects.equals(completedAt, that.completedAt)
                 && Objects.equals(subtasks, that.subtasks)
                 && Objects.equals(tags, that.tags)
-                && recurrence == that.recurrence
+                && Objects.equals(recurrenceRule, that.recurrenceRule)
+                && remindBeforeMinutes == that.remindBeforeMinutes
                 && Objects.equals(deletedAt, that.deletedAt);
     }
 
@@ -332,7 +358,8 @@ public class Task {
     public int hashCode() {
         return Objects.hash(Integer.valueOf(id), title, note, priority, category, dueAt,
                 Boolean.valueOf(completed), createdAt, completedAt, subtasks, tags,
-                recurrence, Integer.valueOf(estimatedMinutes), Boolean.valueOf(deleted),
+                recurrenceRule, Integer.valueOf(estimatedMinutes),
+                Integer.valueOf(remindBeforeMinutes), Boolean.valueOf(deleted),
                 deletedAt, Integer.valueOf(recurrenceParentId));
     }
 
@@ -356,8 +383,9 @@ public class Task {
         private LocalDateTime completedAt;
         private List<Subtask> subtasks = Collections.emptyList();
         private List<String> tags = Collections.emptyList();
-        private Recurrence recurrence = Recurrence.NONE;
+        private RecurrenceRule recurrenceRule = RecurrenceRule.simple(Recurrence.NONE);
         private int estimatedMinutes;
+        private int remindBeforeMinutes;
         private boolean deleted;
         private LocalDateTime deletedAt;
         private int recurrenceParentId;
@@ -422,7 +450,18 @@ public class Task {
         }
 
         public Builder recurrence(Recurrence value) {
-            this.recurrence = value;
+            this.recurrenceRule = RecurrenceRule.simple(value);
+            return this;
+        }
+
+        public Builder recurrenceRule(RecurrenceRule value) {
+            this.recurrenceRule = value == null
+                    ? RecurrenceRule.simple(Recurrence.NONE) : value;
+            return this;
+        }
+
+        public Builder remindBeforeMinutes(int value) {
+            this.remindBeforeMinutes = value;
             return this;
         }
 
@@ -448,8 +487,9 @@ public class Task {
 
         public Task build() {
             return new Task(id, title, note, priority, category, dueAt, completed,
-                    createdAt, completedAt, subtasks, tags, recurrence, estimatedMinutes,
-                    deleted, deletedAt, recurrenceParentId);
+                    createdAt, completedAt, subtasks, tags, recurrenceRule,
+                    estimatedMinutes, remindBeforeMinutes, deleted, deletedAt,
+                    recurrenceParentId);
         }
     }
 }

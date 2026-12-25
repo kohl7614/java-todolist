@@ -45,13 +45,42 @@ public final class TaskValidator {
         if (raw.getEstimatedMinutes() < 0 || raw.getEstimatedMinutes() > MAX_ESTIMATE_MINUTES) {
             throw new TaskValidationException("预计耗时必须在 0 到 1440 分钟之间。");
         }
-        if (raw.getRecurrence() != Recurrence.NONE && raw.getDueAt() == null) {
-            throw new TaskValidationException("重复任务必须设置截止日期。");
+        RecurrenceRule rule = raw.getRecurrenceRule() == null
+                ? RecurrenceRule.simple(raw.getRecurrence()) : raw.getRecurrenceRule();
+        if (rule.getFrequency() == Recurrence.NONE) {
+            rule = RecurrenceRule.simple(Recurrence.NONE);
+        } else {
+            if (raw.getDueAt() == null) {
+                throw new TaskValidationException("重复任务必须设置截止日期。");
+            }
+            if (rule.getInterval() < 1 || rule.getInterval() > RecurrenceRule.MAX_INTERVAL) {
+                throw new TaskValidationException("重复间隔必须在 1 到 365 之间。");
+            }
+            if (!rule.getWeekdays().isEmpty()) {
+                if (rule.getFrequency() != Recurrence.WEEKLY) {
+                    throw new TaskValidationException("只有每周重复可以指定星期。");
+                }
+                for (Integer weekday : rule.getWeekdays()) {
+                    if (weekday == null || weekday < 1 || weekday > 7) {
+                        throw new TaskValidationException("星期必须在周一到周日之间。");
+                    }
+                }
+            }
+            if (rule.getUntil() != null
+                    && rule.getUntil().isBefore(raw.getDueAt().toLocalDate())) {
+                throw new TaskValidationException("重复截止日期不能早于当前截止日期。");
+            }
+        }
+        if (raw.getRemindBeforeMinutes() < 0 || raw.getRemindBeforeMinutes() > 10080) {
+            throw new TaskValidationException("提前提醒必须在 0 到 10080 分钟之间。");
+        }
+        if (raw.getRemindBeforeMinutes() > 0 && raw.getDueAt() == null) {
+            throw new TaskValidationException("设置提前提醒前，请先设置截止日期。");
         }
 
         return new TaskDetails(title, raw.getNote(), raw.getPriority(), category,
-                raw.getDueAt(), subtasks, tags, raw.getRecurrence(),
-                raw.getEstimatedMinutes());
+                raw.getDueAt(), subtasks, tags, rule, raw.getEstimatedMinutes(),
+                raw.getRemindBeforeMinutes());
     }
 
     public static List<String> normalizeTags(List<String> rawTags)

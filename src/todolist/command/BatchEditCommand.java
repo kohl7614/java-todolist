@@ -52,7 +52,8 @@ public final class BatchEditCommand implements TaskCommand {
                 TaskDetails old = TaskDetails.fromTask(task);
                 return new TaskDetails(old.getTitle(), old.getNote(), priority,
                         old.getCategory(), old.getDueAt(), old.getSubtasks(),
-                        old.getTags(), old.getRecurrence(), old.getEstimatedMinutes());
+                        old.getTags(), old.getRecurrenceRule(),
+                        old.getEstimatedMinutes(), old.getRemindBeforeMinutes());
             }
         });
     }
@@ -66,7 +67,8 @@ public final class BatchEditCommand implements TaskCommand {
                 TaskDetails old = TaskDetails.fromTask(task);
                 return new TaskDetails(old.getTitle(), old.getNote(), old.getPriority(),
                         old.getCategory(), dueAt, old.getSubtasks(), old.getTags(),
-                        old.getRecurrence(), old.getEstimatedMinutes());
+                        old.getRecurrenceRule(), old.getEstimatedMinutes(),
+                        old.getRemindBeforeMinutes());
             }
         });
     }
@@ -84,7 +86,8 @@ public final class BatchEditCommand implements TaskCommand {
                 }
                 return new TaskDetails(old.getTitle(), old.getNote(), old.getPriority(),
                         old.getCategory(), old.getDueAt(), old.getSubtasks(), tags,
-                        old.getRecurrence(), old.getEstimatedMinutes());
+                        old.getRecurrenceRule(), old.getEstimatedMinutes(),
+                        old.getRemindBeforeMinutes());
             }
         });
     }
@@ -110,8 +113,9 @@ public final class BatchEditCommand implements TaskCommand {
                     .dueAt(valid.getDueAt())
                     .subtasks(valid.getSubtasks())
                     .tags(valid.getTags())
-                    .recurrence(valid.getRecurrence())
+                    .recurrenceRule(valid.getRecurrenceRule())
                     .estimatedMinutes(valid.getEstimatedMinutes())
+                    .remindBeforeMinutes(valid.getRemindBeforeMinutes())
                     .build();
             next.set(index, updated);
         }

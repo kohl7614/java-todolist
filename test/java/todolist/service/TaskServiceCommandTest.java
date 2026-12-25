@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import todolist.exception.TaskValidationException;
 import todolist.model.Priority;
 import todolist.model.Recurrence;
+import todolist.model.RecurrenceRule;
 import todolist.model.Subtask;
 import todolist.model.Task;
 import todolist.model.TaskDetails;
@@ -165,6 +167,31 @@ class TaskServiceCommandTest {
         assertEquals(1, service.getAllTasks().size());
         assertFalse(service.getAllTasks().get(0).isCompleted());
         assertNull(findByParent(added.getId()));
+    }
+
+    @Test
+    void advancedRecurrenceAndReminderSurviveEditBatchAndCompletion() throws Exception {
+        RecurrenceRule rule = RecurrenceRule.of(Recurrence.WEEKLY, 2,
+                Arrays.asList(6), LocalDate.of(2027, 1, 31));
+        Task added = service.addTask(new TaskDetails("隔周任务", "", Priority.MEDIUM, "学习",
+                LocalDateTime.of(2026, 12, 26, 9, 0), null, null, rule, 0, 45));
+        assertEquals(rule, added.getRecurrenceRule());
+        assertEquals(45, added.getRemindBeforeMinutes());
+
+        service.setPriorityForTasks(Arrays.asList(added.getId()), Priority.HIGH);
+        service.addTagToTasks(Arrays.asList(added.getId()), "计划");
+        Task editedFields = service.getTaskById(added.getId());
+        assertEquals(rule, editedFields.getRecurrenceRule());
+        assertEquals(45, editedFields.getRemindBeforeMinutes());
+        assertEquals(Arrays.asList("计划"), editedFields.getTags());
+
+        assertEquals(1, service.completeTasks(Arrays.asList(added.getId())));
+        Task successor = findByParent(added.getId());
+        assertNotNull(successor);
+        assertEquals(LocalDateTime.of(2027, 1, 9, 9, 0), successor.getDueAt());
+        assertEquals(rule, successor.getRecurrenceRule());
+        assertEquals(45, successor.getRemindBeforeMinutes());
+        assertEquals(Priority.HIGH, successor.getPriority());
     }
 
     @Test

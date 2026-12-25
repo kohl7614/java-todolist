@@ -141,4 +141,41 @@ class TaskModelTest {
         assertEquals("无期限", new Task.Builder(2).title("none").build()
                 .dueText(LocalDateTime.of(2026, 12, 25, 10, 0)));
     }
+
+    @Test
+    void builderRoundTripsAdvancedRecurrenceAndReminder() {
+        RecurrenceRule rule = RecurrenceRule.of(Recurrence.WEEKLY, 2,
+                Arrays.asList(3, 1), LocalDate.of(2027, 1, 31));
+        LocalDateTime due = LocalDateTime.of(2026, 12, 25, 9, 0);
+        Task task = new Task.Builder(5)
+                .title("高级重复任务")
+                .dueAt(due)
+                .recurrenceRule(rule)
+                .remindBeforeMinutes(30)
+                .build();
+
+        assertEquals(rule, task.getRecurrenceRule());
+        assertEquals(Recurrence.WEEKLY, task.getRecurrence());
+        assertEquals(2, task.getRecurrenceInterval());
+        assertEquals(Arrays.asList(1, 3), task.getRecurrenceWeekdays());
+        assertEquals(LocalDate.of(2027, 1, 31), task.getRecurrenceUntil());
+        assertEquals(30, task.getRemindBeforeMinutes());
+        assertEquals(task, task.toBuilder().build());
+    }
+
+    @Test
+    void nextOccurrenceCopiesAdvancedRuleAndReminderSettings() {
+        RecurrenceRule rule = RecurrenceRule.of(Recurrence.WEEKLY, 2,
+                Arrays.asList(1, 3), LocalDate.of(2027, 1, 31));
+        Task original = new Task.Builder(7).title("隔周任务")
+                .dueAt(LocalDateTime.of(2026, 1, 5, 9, 30))
+                .recurrenceRule(rule)
+                .remindBeforeMinutes(45)
+                .build();
+
+        Task next = original.nextOccurrence(8, LocalDateTime.of(2026, 1, 5, 10, 0));
+        assertEquals(LocalDateTime.of(2026, 1, 7, 9, 30), next.getDueAt());
+        assertEquals(rule, next.getRecurrenceRule());
+        assertEquals(45, next.getRemindBeforeMinutes());
+    }
 }
