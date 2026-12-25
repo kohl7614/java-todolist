@@ -10,9 +10,17 @@ import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.time.LocalDateTime;
 
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
+import javax.swing.AbstractAction;
 import javax.swing.JComponent;
+import javax.swing.KeyStroke;
 
 import todolist.model.Task;
 
@@ -120,9 +128,7 @@ public class TaskCardPanel extends JComponent {
                     if (checkFlashTimer.isRunning()) {
                         return;
                     }
-                    checkPreview = true;        // 预览切换后的效果
-                    repaint();
-                    checkFlashTimer.restart();  // 稍后真正执行切换
+                    toggleWithFlash();
                 }
             }
 
@@ -165,6 +171,108 @@ public class TaskCardPanel extends JComponent {
                 }
             }
         });
+        setFocusable(true);
+        updateAccessibleText();
+        getInputMap(JComponent.WHEN_FOCUSED).put(
+                KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), "taskSpace");
+        getInputMap(JComponent.WHEN_FOCUSED).put(
+                KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "taskEnter");
+        getInputMap(JComponent.WHEN_FOCUSED).put(
+                KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "taskDelete");
+        getActionMap().put("taskSpace", new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (selectionMode) {
+                    callback.onSelect(task);
+                } else {
+                    toggleWithFlash();
+                }
+            }
+        });
+        getActionMap().put("taskEnter", new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (selectionMode) {
+                    callback.onSelect(task);
+                } else {
+                    callback.onEdit(task);
+                }
+            }
+        });
+        getActionMap().put("taskDelete", new AbstractAction() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                if (!selectionMode) {
+                    callback.onDelete(task);
+                }
+            }
+        });
+        addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                repaint();
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+                repaint();
+            }
+        });
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) {
+            accessibleContext = new AccessibleJComponent() {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                public AccessibleRole getAccessibleRole() {
+                    return AccessibleRole.PUSH_BUTTON;
+                }
+            };
+        }
+        return accessibleContext;
+    }
+
+    private void toggleWithFlash() {
+        if (checkFlashTimer.isRunning()) {
+            return;
+        }
+        checkPreview = true;        // 预览切换后的效果
+        repaint();
+        checkFlashTimer.restart();  // 稍后真正执行切换
+    }
+
+    private void updateAccessibleText() {
+        String status = task.isCompleted() ? "已完成" : "未完成";
+        String due = task.getDueAt() == null ? "无截止时间"
+                : task.dueText(LocalDateTime.now());
+        String name = task.getTitle() + "，" + status + "，"
+                + task.getPriority().getLabel() + "优先级，" + due
+                + (selectionMode ? (selected ? "，已选中" : "，未选中") : "");
+        getAccessibleContext().setAccessibleName(name);
+        StringBuilder description = new StringBuilder(
+                "空格切换完成，Enter 编辑，Delete 删除；批量模式下空格选择。");
+        if (!task.getNote().isEmpty()) {
+            description.append(" 备注：").append(task.getNote());
+        }
+        if (!task.getTags().isEmpty()) {
+            description.append(" 标签：");
+            for (int i = 0; i < task.getTags().size(); i++) {
+                if (i > 0) {
+                    description.append("、");
+                }
+                description.append(task.getTags().get(i));
+            }
+        }
+        getAccessibleContext().setAccessibleDescription(description.toString());
     }
 
     /** 列表按 id 复用时可见当前快照是否已经过期。 */
@@ -185,6 +293,7 @@ public class TaskCardPanel extends JComponent {
         if (mode) {
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         }
+        updateAccessibleText();
         repaint();
     }
 
@@ -321,6 +430,11 @@ public class TaskCardPanel extends JComponent {
 
         // ---------- 5. 右侧悬浮操作按钮 ----------
         paintActions(g2, w, h);
+        if (isFocusOwner()) {
+            g2.setColor(Theme.PRIMARY);
+            g2.setStroke(new java.awt.BasicStroke(2.2f));
+            g2.drawRoundRect(1, 1, w - 2, h - 2, 12, 12);
+        }
         g2.dispose();
     }
 

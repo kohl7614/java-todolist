@@ -1,6 +1,7 @@
 package todolist.ui;
 
 import java.awt.BorderLayout;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -10,12 +11,22 @@ import java.awt.Window;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.JCheckBox;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingWorker;
 
+import java.util.concurrent.ExecutionException;
+
+import todolist.agent.LlmCommandClient;
+import todolist.agent.LlmException;
+import todolist.agent.LlmSettings;
 import todolist.agent.TaskAgent;
 import todolist.exception.TaskValidationException;
 import todolist.service.TaskService;
@@ -46,15 +57,24 @@ public class AgentDialog extends JDialog {
                     + "· 把 #论文 的任务设为高优先级\n"
                     + "· 删除已完成的任务\n"
                     + "· 今天先做什么？\n\n"
-                    + "这是离线规则 Agent，不联网、不调用大模型；一次只做一种操作。";
+                    + "默认使用离线规则 Agent，不联网。可在下方「联网设置…」中手动启用"
+                    + "可选联网增强：仅在本地规则无法生成可执行计划时，才把这一句输入"
+                    + "发送到你配置的服务，不会发送任务列表或备注。\n"
+                    + "一次只做一种操作。";
 
     private final TaskService service;
     private final TaskAgent agent;
     private final RoundTextField inputField =
             new RoundTextField("例如：把逾期任务推迟到明天", false);
     private final JTextArea planArea = new JTextArea(INITIAL_TEXT);
+    private final PillButton generateButton = new PillButton("生成计划", false);
+    private final PillButton settingsButton = new PillButton("联网设置…", false);
     private final PillButton executeButton = new PillButton("执行计划", true);
+    private final JLabel llmStatusLabel = new JLabel();
+    private LlmSettings llmSettings = LlmSettings.load();
     private TaskAgent.Plan plan;
+    private boolean llmBusy;
+    private int llmSettingsVersion;
 
     public AgentDialog(Window owner, TaskService service) {
         super(owner, "任务管家 Agent", ModalityType.APPLICATION_MODAL);
@@ -81,7 +101,7 @@ public class AgentDialog extends JDialog {
         title.setFont(Theme.font(Font.BOLD, 20));
         title.setForeground(Theme.TEXT_MAIN);
         header.add(title, BorderLayout.NORTH);
-        JLabel subtitle = new JLabel("离线规则 · 先计划、再确认、可撤销");
+        JLabel subtitle = new JLabel("默认离线规则 · 先计划、再确认、可撤销");
         subtitle.setFont(Theme.font(Font.PLAIN, 12));
         subtitle.setForeground(Theme.TEXT_SUB);
         header.add(subtitle, BorderLayout.SOUTH);
@@ -173,7 +193,6 @@ public class AgentDialog extends JDialog {
         footer.setBorder(BorderFactory.createEmptyBorder(0, 22, 15, 22));
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
-        PillButton generateButton = new PillButton("生成计划", false);
         generateButton.setPreferredSize(new Dimension(96, 32));
         generateButton.onClick(new Runnable() {
             @Override
@@ -201,14 +220,174 @@ public class AgentDialog extends JDialog {
         });
         buttons.add(closeButton);
         footer.add(buttons, BorderLayout.CENTER);
+
+        JPanel llmArea = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        llmArea.setOpaque(false);
+        settingsButton.setPreferredSize(new Dimension(92, 32));
+        settingsButton.setToolTipText("可选联网增强：默认关闭，需网络与 API key");
+        settingsButton.onClick(new Runnable() {
+            @Override
+            public void run() {
+                openLlmSettings();
+            }
+        });
+        llmStatusLabel.setFont(Theme.font(Font.PLAIN, 12));
+        llmStatusLabel.setForeground(Theme.TEXT_SUB);
+        refreshLlmStatus();
+        llmArea.add(settingsButton);
+        llmArea.add(llmStatusLabel);
+        footer.add(llmArea, BorderLayout.WEST);
         return footer;
     }
 
     private void generatePlan() {
-        plan = agent.propose(inputField.getTextTrimmed());
+        if (llmBusy) {
+            return;
+        }
+        String input = inputField.getTextTrimmed();
+        plan = agent.propose(input);
         planArea.setText(plan.getMessage());
         planArea.setCaretPosition(0);
         executeButton.setEnabled(plan.isExecutable());
+        if (!plan.isExecutable() && !input.isEmpty() && llmSettings.isConfigured()) {
+            startLlmRewrite(input, plan);
+        }
+    }
+
+    /**
+     * 联网请求不得阻塞 EDT：按钮立即禁用，SwingWorker 完成后在 EDT 上重新进入
+     * TaskAgent.propose；输入被修改则丢弃旧结果。API key 只在 client 的 header 内。
+     */
+    private void startLlmRewrite(final String requestInput,
+                                 final TaskAgent.Plan requestPlan) {
+        llmBusy = true;
+        generateButton.setEnabled(false);
+        settingsButton.setEnabled(false);
+        executeButton.setEnabled(false);
+        final Cursor previous = getCursor();
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        final String offlineMessage = requestPlan.getMessage();
+        planArea.setText(offlineMessage + "\n\n正在请求可选联网增强…");
+        planArea.setCaretPosition(0);
+        final LlmSettings requestSettings = llmSettings;
+        final int requestSettingsVersion = llmSettingsVersion;
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return new LlmCommandClient(requestSettings).rewriteCommand(requestInput);
+            }
+
+            @Override
+            protected void done() {
+                llmBusy = false;
+                generateButton.setEnabled(true);
+                settingsButton.setEnabled(true);
+                setCursor(previous);
+                if (isStaleLlmResult(requestPlan, plan, requestInput,
+                        inputField.getTextTrimmed())) {
+                    return;
+                }
+                if (requestSettingsVersion != llmSettingsVersion) {
+                    plan = requestPlan;
+                    planArea.setText(offlineMessage
+                            + "\n\n联网设置已更改，请重新生成计划。");
+                    planArea.setCaretPosition(0);
+                    executeButton.setEnabled(false);
+                    return;
+                }
+                try {
+                    String rewritten = get();
+                    TaskAgent.Plan enhanced = agent.propose(rewritten);
+                    plan = enhanced;
+                    planArea.setText("联网增强改写为：" + rewritten + "\n\n"
+                            + enhanced.getMessage());
+                    planArea.setCaretPosition(0);
+                    executeButton.setEnabled(enhanced.isExecutable());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    showLlmFailure(offlineMessage, "请求被取消。");
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    showLlmFailure(offlineMessage, cause instanceof LlmException
+                            && cause.getMessage() != null ? cause.getMessage() : "请求失败。");
+                } catch (RuntimeException e) {
+                    showLlmFailure(offlineMessage, "请求失败：" + e.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    static boolean isStaleLlmResult(TaskAgent.Plan requestPlan, TaskAgent.Plan currentPlan,
+                                    String requestInput, String currentInput) {
+        return requestPlan == null || currentPlan != requestPlan
+                || requestInput == null || !requestInput.equals(currentInput);
+    }
+
+    private void showLlmFailure(String offlineMessage, String detail) {
+        planArea.setText(offlineMessage + "\n\n联网增强失败：" + detail);
+        planArea.setCaretPosition(0);
+        executeButton.setEnabled(false);
+    }
+
+    private void refreshLlmStatus() {
+        if (llmSettings.isConfigured()) {
+            llmStatusLabel.setText("联网增强：已启用");
+            llmStatusLabel.setToolTipText("离线规则无法生成可执行计划时，才发送这一句输入");
+        } else if (llmSettings.isEnabled()) {
+            llmStatusLabel.setText("联网增强：配置不完整");
+        } else {
+            llmStatusLabel.setText("联网增强：关闭（默认离线）");
+        }
+    }
+
+    private void openLlmSettings() {
+        final JCheckBox enabled = new JCheckBox("启用联网增强（默认关闭）",
+                llmSettings.isEnabled());
+        final JTextField endpoint = new JTextField(llmSettings.getEndpoint(), 34);
+        final JTextField model = new JTextField(llmSettings.getModel(), 22);
+        final JPasswordField apiKey = new JPasswordField(llmSettings.getApiKey(), 24);
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, 4));
+        form.add(enabled);
+        form.add(new JLabel("OpenAI 兼容 chat/completions 完整 URL"));
+        form.add(endpoint);
+        form.add(new JLabel("模型名"));
+        form.add(model);
+        form.add(new JLabel("API Key（仅保存在本机 Preferences，未加密）"));
+        form.add(apiKey);
+        JTextArea notice = new JTextArea(
+                "开启后，仅在本地规则无法生成可执行计划时，才把你输入的这句话发送到该服务；"
+                        + "不会发送任务列表、任务标题或备注。结果必须重新经离线 Agent 解析，"
+                        + "并仍需你点击「执行计划」才会修改任务。");
+        notice.setEditable(false);
+        notice.setLineWrap(true);
+        notice.setWrapStyleWord(true);
+        notice.setOpaque(false);
+        notice.setRows(3);
+        notice.setColumns(34);
+        notice.setFont(Theme.font(Font.PLAIN, 12));
+        notice.setForeground(Theme.TEXT_SUB);
+        notice.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+        form.add(notice);
+        int result = JOptionPane.showConfirmDialog(this, form, "联网增强设置（可选）",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (result != JOptionPane.OK_OPTION) {
+            return;
+        }
+        String endpointText = endpoint.getText().trim();
+        String modelText = model.getText().trim();
+        String keyText = new String(apiKey.getPassword()).trim();
+        if (enabled.isSelected() && (!LlmSettings.isHttpUrl(endpointText)
+                || modelText.isEmpty() || keyText.isEmpty())) {
+            JOptionPane.showMessageDialog(this,
+                    "启用联网增强需要 http(s) 完整 endpoint、模型名与 API Key。\n"
+                            + "本次设置未保存。", "联网增强设置",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        llmSettings = new LlmSettings(enabled.isSelected(), endpointText, modelText, keyText);
+        llmSettings.save();
+        llmSettingsVersion++;
+        refreshLlmStatus();
     }
 
     private void executePlan() {

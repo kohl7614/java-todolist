@@ -1,4 +1,4 @@
-# To-Do List 任务清单管理系统（EasyToDo v2.4）
+# To-Do List 任务清单管理系统（EasyToDo v2.5）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
@@ -8,6 +8,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 深色主题、标签/子任务/重复任务、一句话中文录入与专注计时。v2.3 增加了离线任务管家
 Agent：把一句整理指令变成可确认的计划，再通过批量内核执行。v2.4 增加高级重复规则
 （每 N 天/周/月/年、星期与重复截止日期）和提醒 2.0（提前提醒、稍后提醒、跨重启去重）。
+v2.5 增加专注历史与周复盘、键盘/读屏无障碍，以及默认关闭的可选联网 LLM 改写。
 
 ## 功能概览
 
@@ -15,11 +16,11 @@ Agent：把一句整理指令变成可确认的计划，再通过批量内核执
 |---|---|
 | 任务 | 新增、编辑、完成/撤销、软删除、回收站恢复/彻底删除/清空、子任务进度、多选批量操作 |
 | 组织 | 分类、标签（可筛选、可搜索）、截止时刻、优先级、预计耗时、高级重复规则 |
-| 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站 |
+| 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站、周复盘 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
 | 可靠 | v3 JSON、v1/v2 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
-| 智能 | 一句话规则解析、离线任务管家 Agent（计划→确认→执行）、今日优先评分、专注计时 |
-| 体验 | 深色主题、快捷键、撤销删除提示条、提前/稍后提醒、批量选择与一条撤销 |
+| 智能 | 一句话规则解析、离线任务管家 Agent（计划→确认→执行）、今日优先评分、专注计时、可选联网改写（默认关闭） |
+| 体验 | 深色主题、快捷键、键盘/读屏无障碍、撤销提示条、提前/稍后提醒、批量选择与一条撤销 |
 
 ## 快速开始
 
@@ -30,14 +31,15 @@ Agent：把一句整理指令变成可确认的计划，再通过批量内核执
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.4.0.jar
+java -jar target/easytodo-2.5.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
 脚本会自动调用 `mvn -q package`。开发时单独跑测试：`mvn test`。
 
 数据默认写入 `用户主目录/.easytodo/tasks.json`；备份在同目录 `backups/`；
-提醒状态在同目录 `reminder-state.json`（不参与任务数据备份）。
+提醒状态在同目录 `reminder-state.json`，专注历史在同目录 `focus-history.json`
+（两者都不参与任务数据备份）。
 首次运行没有文件时是空列表。
 
 ## 一句话录入
@@ -82,6 +84,18 @@ java -jar target/easytodo-2.4.0.jar
 - **回收站**：删除是软删除。删除后会显示 5 秒撤销提示条；回收站里可以恢复、彻底删除
   或整体清空。历史记录不跨进程保存。
 
+## 专注历史与周复盘
+
+- 专注计时**完成**时记入 `~/.easytodo/focus-history.json`（独立 JSON，不写入任务数据，
+  不参与任务备份）；关闭窗口或点“重置”不计入。
+- 每条记录保存任务 id/标题、计划秒数、实际专注秒数、开始/完成时间。自由专注时
+  taskId 为 0，标题为“自由专注”。
+- 侧栏「周复盘」或 `⌘/Ctrl+Shift+R` 打开周复盘：本周完成数、专注次数/时长、
+  任务预计耗时与“实际专注 vs 预计”的差值、7 天分布、本周完成任务和最近专注记录。
+- 周区间为**周一 00:00（含）到下周一 00:00（不含）**；任务按 `completedAt`、
+  专注按 `startedAt` 归周。已删除/没有完成时间的任务不计。
+- 周复盘是只读汇总，不修改任务或专注历史。
+
 ## 快捷键
 
 macOS 用 `⌘`，其他平台用 `Ctrl`：
@@ -93,8 +107,16 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 | ⌘/Ctrl + Z | 撤销上一个任务操作 |
 | ⌘/Ctrl + Shift + Z（或 Ctrl+Y） | 重做 |
 | ⌘/Ctrl + D | 切换深色/浅色主题（会重建主窗口，偏好写入 Preferences） |
+| ⌘/Ctrl + Shift + F | 打开专注计时 |
+| ⌘/Ctrl + Shift + R | 打开周复盘 |
+| F1 | 快捷键与键盘操作帮助 |
 
 搜索框匹配标题、备注和标签，可与当前状态/分类筛选叠加。
+
+**键盘与读屏**：Tab / Shift+Tab 在按钮、侧栏导航和任务卡片之间移动焦点；自绘按钮、
+导航和任务卡片有可见焦点环与 accessible name。按钮/导航用 Enter 或空格激活；
+任务卡片：空格切换完成（批量模式为选择）；非批量模式下 Enter 编辑、Delete 删除。
+`RoundTextField` 的输入框有可读名称；可访问的 `F1` 帮助会列出当前平台快捷键。
 
 ## 标签筛选与批量操作
 
@@ -114,7 +136,7 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 
 ## 任务管家 Agent
 
-侧栏「任务管家 Agent」打开**离线规则 Agent**。它不联网、不调用大模型、不需要 API key：
+侧栏「任务管家 Agent」打开**离线规则 Agent**。默认不联网、不调用大模型、不需要 API key：
 
 - **先计划再确认**：输入一句整理指令 → 「生成计划」只读分析 → 预览目标与任务标题 →
   点「执行计划」才修改数据；
@@ -129,6 +151,18 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 - **结果**：执行复用 v2.2 的批量 API，只产生一条撤销记录；删除仍是移入回收站；
   缺少时间/优先级/标签或没有匹配任务时，计划不可执行并给出原因；
 - **范围**：一次只做一种操作，固定规则即可解释；不是通用聊天 AI，也不会自动在后台执行。
+
+### 可选联网增强（默认关闭）
+
+Agent 底部有「联网设置…」按钮和状态文字。默认关闭，此时**不会发出网络请求**。
+
+- 开启需填写 OpenAI 兼容 chat/completions 的完整 URL、模型名与 API Key；设置保存在本机
+  Java Preferences（API Key 明文，不加密，也不写日志或任务数据）。
+- 只有启用并填写完整、离线规则无法生成可执行计划时，才会把**用户输入的指令这一句话**
+  发送到所配置服务；不发送任务列表、任务标题或备注。
+- 服务只返回一句候选指令，必须再次经过 `TaskAgent.propose` 离线解析；仍由用户确认并点
+  「执行计划」才会修改任务。网络/HTTP/JSON/空回复失败都显示原因并保留离线结果，不自动重试。
+- 启用意味着把该输入交给外部服务；不需要联网时保持关闭即可。
 
 ## 高级重复与提醒 2.0
 
@@ -191,19 +225,19 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 ```
 src/todolist/
 ├── Main.java                  程序入口、主题偏好加载、存储失败降级
-├── model/                     不可变 Task v3、Subtask、Recurrence、RecurrenceRule、TaskDetails、TaskValidator、Priority
+├── model/                     不可变 Task v3、Subtask、Recurrence、RecurrenceRule、FocusSession、TaskDetails、TaskValidator、Priority
 ├── filter/                    TaskFilter 抽象类 + 状态/分类/关键词/今日/标签 + AndFilter
 ├── command/                   Add/Edit/Toggle/Delete/Restore/Purge/Subtask/Batch 等命令
 ├── service/                   TaskService（命令/事件/撤销历史）、TaskChange(Set)、FocusPlanner、
-│                              CompletionTrend、QuadrantClassifier、TaskStats
+│                              CompletionTrend、QuadrantClassifier、TaskStats、WeeklyReview
 ├── storage/                   TaskRepository 接口、JsonTaskRepository v3、BackupService/BackupEntry、
-│                              InMemory、JsonUtil
+│                              InMemory、JsonUtil、FocusHistoryStore
 ├── smart/                     NaturalLanguageParser、ParsedInput、FocusTimer
-├── agent/                     TaskAgent（离线规则计划器/执行入口）
+├── agent/                     TaskAgent（离线规则计划器/执行入口）、LlmSettings、LlmCommandClient
 ├── reminder/                  ReminderMonitor、ReminderStateStore、ReminderNotifier/SnoozeHandler
 └── ui/                        Swing 外壳：MainFrame、TaskCardPanel、TaskEditorDialog、
                                QuadrantPanel、TrashPanel、StatsPanel、FocusDialog、
-                               DataCenterDialog、AgentDialog、Theme 等
+                               DataCenterDialog、AgentDialog、WeeklyReviewDialog、Theme 等
 
 test/java/                     JUnit 5 测试（Maven 的 testSourceDirectory）
 devtools/src/todolist/tools/   开发辅助：ClickCheck、ScreenshotTool、DemoRecorder（不进入正式 jar）
@@ -219,7 +253,7 @@ before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新
 
 ```bash
 mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.4.0.jar，Main-Class: todolist.Main
+mvn package              # 产出 target/easytodo-2.5.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -253,10 +287,13 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - [v2.3 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.3-agent.md)
 - [v2.4 高级重复与提醒设计](docs/superpowers/specs/2026-12-25-easytodo-v2.4-recurrence-reminders-design.md)
 - [v2.4 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.4-recurrence-reminders.md)
+- [v2.5 专注历史、无障碍与可选 LLM 设计](docs/superpowers/specs/2026-12-25-easytodo-v2.5-focus-access-llm-design.md)
+- [v2.5 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.5-focus-access-llm.md)
 - [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
 - [标签筛选截图](docs/screenshots/11_标签筛选.png) · [批量操作截图](docs/screenshots/12_批量操作.png)
 - [任务管家 Agent 截图](docs/screenshots/13_任务管家.png)
 - [高级重复与提醒截图](docs/screenshots/14_高级重复与提醒.png)
+- [周复盘截图](docs/screenshots/15_周复盘.png)
 - `docs/screenshots/`：各视图运行截图
 - `docs/uml/uml_class_diagram.png`：v1 UML 类图（结构已扩展，类图仅作历史参考）
 
@@ -266,9 +303,14 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - 提醒仅在应用前台运行且 Swing 定时器检查到点时弹出非模态弹窗，没有系统级推送；
   去重与稍后提醒状态跨重启保存，但提醒状态文件缺失/损坏时按空状态开始（仍可提醒）；
 - 重复截止日期只精确到日；每周多选按“当前截止日所在周为第 0 周”的锚定周计算；
-- 规则解析不联网、不调用大模型；不理解的文字会留在标题里；
+- 默认规则解析不联网、不调用大模型；只有用户手动启用联网增强且离线 plan 不可执行时，
+  才把该句输入发送到所配置服务；不理解的文字会留在标题里；
 - 不提供云同步、账号、数据库或多端访问；
-- 计时结束只提醒，不会自动替你勾选任何任务。
+- 计时结束只提醒，不会自动替你勾选任何任务；只有完整完成计时会写入专注历史，
+  重置或直接关闭不记录。专注历史/提醒状态是独立小文件，不参与任务数据备份；损坏时
+  按空状态开始。
+- 键盘无障碍覆盖自绘按钮、侧栏导航与任务卡片；标准 Swing 控件使用平台默认读屏行为。
+  自定义任务卡片的 accessible name 会读出标题/状态/优先级/截止；详见 F1 帮助。
 - 恢复与导入是全量替换，不合并任务；恢复/导入后旧撤销历史不可用，但磁盘上的
   `pre-restore`/`pre-import` 快照可以再次恢复。
 - 备份列表逐份解析，备份很大或很多时打开“数据与备份”可能需要短暂等待；
@@ -279,4 +321,6 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - 批量改截止时间使用一句话解析（没有图形日历选择器），也不支持批量改标题、备注、
   子任务、分类或重复规则。
 - 离线任务管家 Agent 只覆盖 README 列出的有限中文句型，不是通用自然语言理解；
-  一次只能执行一种操作、一个选择器，不支持联网大模型/语音，也不在后台自动运行。
+  一次只能执行一种操作、一个选择器，不支持语音，也不在后台自动运行。
+  需要更灵活的中文表达时，可选联网增强（默认关闭）仍只能生成候选指令，
+  不能跳过离线计划与用户确认；开启后该句输入会离开本机。

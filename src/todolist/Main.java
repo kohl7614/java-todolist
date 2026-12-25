@@ -16,6 +16,7 @@ import todolist.service.TaskService;
 import todolist.storage.InMemoryTaskRepository;
 import todolist.storage.BackupEntry;
 import todolist.storage.BackupService;
+import todolist.storage.FocusHistoryStore;
 import todolist.storage.JsonTaskRepository;
 import todolist.ui.MainFrame;
 import todolist.ui.Theme;
@@ -47,7 +48,8 @@ public class Main {
                         service.shutdown();
                     }
                 }));
-                new MainFrame(service, createReminderMonitor()).setVisible(true);
+                new MainFrame(service, createReminderMonitor(),
+                        createFocusHistoryStore()).setVisible(true);
             }
         });
     }
@@ -97,6 +99,12 @@ public class Main {
         Path stateFile = Paths.get(System.getProperty("user.home"),
                 ".easytodo", "reminder-state.json");
         return new ReminderMonitor(ReminderStateStore.open(stateFile));
+    }
+
+    private static FocusHistoryStore createFocusHistoryStore() {
+        Path stateFile = Paths.get(System.getProperty("user.home"),
+                ".easytodo", "focus-history.json");
+        return FocusHistoryStore.open(stateFile);
     }
 
     /** 启动恢复与 Swing 弹窗之间的测试缝隙；界面上仍由默认实现展示确认/结果。 */

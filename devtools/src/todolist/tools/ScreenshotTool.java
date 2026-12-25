@@ -9,6 +9,8 @@ import java.io.File;
 import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.DayOfWeek;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,8 +24,10 @@ import todolist.model.Priority;
 import todolist.model.Recurrence;
 import todolist.model.Subtask;
 import todolist.model.Task;
+import todolist.model.FocusSession;
 import todolist.service.TaskService;
 import todolist.storage.BackupService;
+import todolist.storage.FocusHistoryStore;
 import todolist.storage.InMemoryTaskRepository;
 import todolist.storage.JsonTaskRepository;
 import todolist.ui.AgentDialog;
@@ -32,6 +36,7 @@ import todolist.ui.MainFrame;
 import todolist.ui.FocusDialog;
 import todolist.ui.StatsPanel;
 import todolist.ui.TaskEditorDialog;
+import todolist.ui.WeeklyReviewDialog;
 
 /**
  * 开发辅助工具：程序化生成「运行界面截图」。
@@ -247,6 +252,34 @@ public class ScreenshotTool {
         });
         Thread.sleep(150);
 
+        final FocusHistoryStore reviewHistory = FocusHistoryStore.inMemory();
+        LocalDateTime weekMorning = LocalDate.now()
+                .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atTime(9, 0);
+        reviewHistory.append(new FocusSession(8, "完成 Java 第 10 章习题",
+                1500, 1500, weekMorning, weekMorning.plusMinutes(25)));
+        reviewHistory.append(new FocusSession(10, "回复导师邮件",
+                1200, 1200, weekMorning.plusDays(2).plusHours(2),
+                weekMorning.plusDays(2).plusHours(2).plusMinutes(20)));
+        reviewHistory.append(new FocusSession(0, "自由专注",
+                2400, 2400, weekMorning.plusDays(4), weekMorning.plusDays(4).plusMinutes(40)));
+        final WeeklyReviewDialog[] reviewBox = new WeeklyReviewDialog[1];
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                reviewBox[0] = new WeeklyReviewDialog(frame, service, reviewHistory);
+                reviewBox[0].setVisible(true);
+            }
+        });
+        Thread.sleep(500);
+        capture(reviewBox[0], outDir + "/15_周复盘.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                reviewBox[0].dispose();
+            }
+        });
+        Thread.sleep(150);
+
         edt(new Runnable() {
             @Override
             public void run() {
@@ -407,13 +440,13 @@ public class ScreenshotTool {
         list.add(new Task(++t, "完成 Java 第 10 章习题",
                 "重点：多线程与网络编程", Priority.MEDIUM, "学习",
                 today.minusDays(2), true, now.minusDays(9)).toBuilder()
-                .completedAt(now.minusHours(2)).build());
+                .completedAt(now.minusHours(2)).estimatedMinutes(30).build());
         list.add(new Task(++t, "缴纳水电费", "", Priority.LOW, "生活",
                 today.minusDays(3), true, now.minusDays(12)).toBuilder()
-                .completedAt(now.minusDays(1)).build());
+                .completedAt(now.minusDays(1)).estimatedMinutes(15).build());
         list.add(new Task(++t, "回复导师邮件", "确认开题报告修改意见",
                 Priority.HIGH, "工作", today.minusDays(4), true, now.minusDays(7))
-                .toBuilder().completedAt(now.minusDays(3)).build());
+                .toBuilder().completedAt(now.minusDays(3)).estimatedMinutes(20).build());
         list.add(new Task(++t, "已删除的示例任务", "可在回收站中恢复或彻底删除",
                 Priority.LOW, "其他", null, false, now.minusDays(2))
                 .withDeleted(true, now.minusMinutes(30)));

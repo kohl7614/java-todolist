@@ -6,7 +6,7 @@
 
     <groupId>com.kohl7614</groupId>
     <artifactId>easytodo</artifactId>
-    <version>2.4.0</version>
+    <version>2.5.0</version>
     <name>EasyToDo</name>
     <description>Java 8 / Swing todo manager with an event-driven, testable core</description>
 
