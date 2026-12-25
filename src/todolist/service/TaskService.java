@@ -5,9 +5,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,6 +21,8 @@ import java.util.function.Consumer;
 
 import todolist.command.AddSubtaskCommand;
 import todolist.command.AddTaskCommand;
+import todolist.command.BatchCommand;
+import todolist.command.BatchEditCommand;
 import todolist.command.ClearCompletedCommand;
 import todolist.command.DeleteTaskCommand;
 import todolist.command.EditTaskCommand;
@@ -29,9 +35,11 @@ import todolist.command.ToggleSubtaskCommand;
 import todolist.exception.TaskStorageException;
 import todolist.exception.TaskValidationException;
 import todolist.filter.TaskFilter;
+import todolist.model.Priority;
 import todolist.model.Recurrence;
 import todolist.model.Task;
 import todolist.model.TaskDetails;
+import todolist.model.TaskValidator;
 import todolist.storage.BackupService;
 import todolist.storage.BackupEntry;
 import todolist.storage.JsonTaskRepository;
@@ -424,6 +432,127 @@ public class TaskService {
         }
         execute(new ClearCompletedCommand());
         return count;
+    }
+
+    // ==================== 批量操作 ====================
+
+    /**
+     * 将选中的未完成任务标记为完成（已完成的目标不反勾）。
+     * 仍通过 ToggleCompleteCommand 完成，重复任务的后继语义保持不变。
+     */
+    public int completeTasks(Collection<Integer> ids) throws TaskValidationException {
+        List<Task> targets = new ArrayList<Task>();
+        for (Task task : activeTasks(ids)) {
+            if (!task.isCompleted()) {
+                targets.add(task);
+            }
+        }
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        List<TaskCommand> commands = new ArrayList<TaskCommand>();
+        for (Task task : targets) {
+            commands.add(new ToggleCompleteCommand(task.getId()));
+        }
+        execute(new BatchCommand(commands, "批量完成 " + targets.size() + " 项"));
+        return targets.size();
+    }
+
+    public int deleteTasks(Collection<Integer> ids) throws TaskValidationException {
+        List<Task> targets = activeTasks(ids);
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        List<TaskCommand> commands = new ArrayList<TaskCommand>();
+        for (Task task : targets) {
+            commands.add(new DeleteTaskCommand(task.getId()));
+        }
+        execute(new BatchCommand(commands, "批量移入回收站 " + targets.size() + " 项"));
+        return targets.size();
+    }
+
+    public int setPriorityForTasks(Collection<Integer> ids, Priority priority)
+            throws TaskValidationException {
+        if (priority == null) {
+            throw new TaskValidationException("优先级不能为空。");
+        }
+        List<Task> targets = new ArrayList<Task>();
+        for (Task task : activeTasks(ids)) {
+            if (task.getPriority() != priority) {
+                targets.add(task);
+            }
+        }
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        execute(BatchEditCommand.setPriority(idsOf(targets), priority,
+                "批量设置优先级 " + targets.size() + " 项"));
+        return targets.size();
+    }
+
+    public int setDueAtForTasks(Collection<Integer> ids, LocalDateTime dueAt)
+            throws TaskValidationException {
+        List<Task> targets = new ArrayList<Task>();
+        for (Task task : activeTasks(ids)) {
+            if (!Objects.equals(task.getDueAt(), dueAt)) {
+                targets.add(task);
+            }
+        }
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        execute(BatchEditCommand.setDueAt(idsOf(targets), dueAt,
+                "批量设置截止时间 " + targets.size() + " 项"));
+        return targets.size();
+    }
+
+    public int addTagToTasks(Collection<Integer> ids, String tag)
+            throws TaskValidationException {
+        List<String> normalized = TaskValidator.normalizeTags(
+                tag == null ? Collections.<String>emptyList()
+                        : Collections.singletonList(tag));
+        if (normalized.isEmpty()) {
+            throw new TaskValidationException("标签不能为空。");
+        }
+        String value = normalized.get(0);
+        List<Task> targets = new ArrayList<Task>();
+        for (Task task : activeTasks(ids)) {
+            if (!task.getTags().contains(value)) {
+                targets.add(task);
+            }
+        }
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        execute(BatchEditCommand.addTag(idsOf(targets), value,
+                "批量添加标签 " + targets.size() + " 项"));
+        return targets.size();
+    }
+
+    private List<Task> activeTasks(Collection<Integer> ids) {
+        List<Task> result = new ArrayList<Task>();
+        if (ids == null) {
+            return result;
+        }
+        Set<Integer> seen = new HashSet<Integer>();
+        for (Integer id : ids) {
+            if (id == null || !seen.add(id)) {
+                continue;
+            }
+            Task task = getTaskById(id.intValue());
+            if (task != null && !task.isDeleted()) {
+                result.add(task);
+            }
+        }
+        return result;
+    }
+
+    private static List<Integer> idsOf(List<Task> tasks) {
+        List<Integer> result = new ArrayList<Integer>();
+        for (Task task : tasks) {
+            result.add(Integer.valueOf(task.getId()));
+        }
+        return result;
     }
 
     public void addSubtask(int taskId, String title) throws TaskValidationException {

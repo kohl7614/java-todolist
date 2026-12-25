@@ -1,4 +1,4 @@
-# To-Do List 任务清单管理系统（EasyToDo v2.1）
+# To-Do List 任务清单管理系统（EasyToDo v2.2）
 
 > Java 语言程序设计期末课程设计 · 纯 JDK 标准库（Java 8+）· Swing 桌面端 · 运行时零第三方依赖
 
@@ -11,13 +11,13 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 
 | 领域 | 能力 |
 |---|---|
-| 任务 | 新增、编辑、完成/撤销、软删除、回收站恢复/彻底删除/清空、子任务进度 |
-| 组织 | 分类、标签（可搜索）、截止时刻、优先级、预计耗时、重复规则 |
+| 任务 | 新增、编辑、完成/撤销、软删除、回收站恢复/彻底删除/清空、子任务进度、多选批量操作 |
+| 组织 | 分类、标签（可筛选、可搜索）、截止时刻、优先级、预计耗时、重复规则 |
 | 视图 | 全部、待办、已完成、分类、今日聚焦（可解释评分）、四象限、回收站 |
 | 统计 | 总数/完成/待办/逾期指标、完成率圆环、分类与优先级分布、最近 7 天完成趋势 |
 | 可靠 | v2 JSON、v1 自动迁移、迁移前/每日/手动备份、启动损坏恢复、JSON 导入导出、原子替换 |
 | 智能 | 一句话规则解析（日期/时刻/优先级/标签/分类/耗时/重复）、今日优先评分、专注计时 |
-| 体验 | 深色主题、快捷键、撤销删除提示条、系统托盘到期提醒 |
+| 体验 | 深色主题、快捷键、撤销删除提示条、系统托盘到期提醒、批量选择与一条撤销 |
 
 ## 快速开始
 
@@ -28,7 +28,7 @@ EasyToDo 是一个每天可以放心使用的本地待办工具：任务数据�
 mvn verify
 
 # 可执行 jar
-java -jar target/easytodo-2.1.0.jar
+java -jar target/easytodo-2.2.0.jar
 ```
 
 也可以双击 `编译运行.command`（macOS/Linux）或 `编译运行.bat`（Windows）；
@@ -88,6 +88,22 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 
 搜索框匹配标题、备注和标签，可与当前状态/分类筛选叠加。
 
+## 标签筛选与批量操作
+
+- **标签筛选**：列表顶部会把所有未删除任务的标签列成可点击胶囊；点一个标签立即筛选，
+  再点一次或点“全部标签”清除。标签筛选与当前导航、搜索词叠加，例如
+  “待办事项 + #论文”。切换导航时标签筛选保留；筛选条只在列表视图显示。
+- **批量模式**：点工具栏“☑ 批量”，卡片左侧出现方形选择框。点击选择/取消，或用
+  “全选可见 / 取消全选”；批量栏显示“已选 N / 可见 M 项”。可以批量“完成、删除、优先级、
+  截止时间、加标签”。切到四象限/统计/回收站会自动退出；筛选或搜索变化会清空选择。
+- **一条撤销**：每个批量操作只有一条历史，例如“批量完成 3 项”；一次撤销恢复整批，
+  重做也整批。删除是软删除，会先确认移入回收站；批量完成只完成未完成目标，不反勾
+  已完成任务，并保留重复任务生成后继的规则。
+- **截止时间**：批量截止时间输入使用一句话解析（如“明天下午3点”“12月31日 18:00”）；
+  留空会确认清除。带重复规则的任务不能清除截止时间，遇到这类选中项时整批不改。
+- **失败保护**：任一目标校验失败（例如超标签上限、给重复任务清截止时间）时整批不变、
+  选择保留并显示错误；成功后才清空选择并显示 5 秒撤销提示条。
+
 ## 数据安全
 
 数据格式为 `{"version":2,"tasks":[...]}`。
@@ -132,8 +148,8 @@ macOS 用 `⌘`，其他平台用 `Ctrl`：
 src/todolist/
 ├── Main.java                  程序入口、主题偏好加载、存储失败降级
 ├── model/                     不可变 Task v2、Subtask、Recurrence、TaskDetails、TaskValidator、Priority
-├── filter/                    TaskFilter 抽象类 + 状态/分类/关键词/今日 + AndFilter
-├── command/                   Add/Edit/Toggle/Delete/Restore/Purge/Subtask 等命令
+├── filter/                    TaskFilter 抽象类 + 状态/分类/关键词/今日/标签 + AndFilter
+├── command/                   Add/Edit/Toggle/Delete/Restore/Purge/Subtask/Batch 等命令
 ├── service/                   TaskService（命令/事件/撤销历史）、TaskChange(Set)、FocusPlanner、
 │                              CompletionTrend、QuadrantClassifier、TaskStats
 ├── storage/                   TaskRepository 接口、JsonTaskRepository v2、BackupService/BackupEntry、
@@ -151,12 +167,13 @@ docs/                          设计说明、实施计划、截屏、UML
 `TaskService` 不含任何 Swing 依赖：每次命令成功会产生 `TaskChangeSet`（每条变化带
 before/after，origin 为 USER/UNDO/REDO/RELOAD）。界面收到事件后重新查询并复用未变化的卡片；
 顺序变化由视图自己处理。撤销恢复命令前的整份快照，重做恢复命令后的快照，历史最多 100 条。
+批量命令 (`BatchCommand`/`BatchEditCommand`) 仍在一次 `execute` 中提交，因此只有一条历史。
 
 ## 测试与开发工具
 
 ```bash
 mvn test                 # JUnit 5：模型/存储/命令/规则/解析器/计时器/主题/编辑器解析
-mvn package              # 产出 target/easytodo-2.1.0.jar，Main-Class: todolist.Main
+mvn package              # 产出 target/easytodo-2.2.0.jar，Main-Class: todolist.Main
 ```
 
 开发工具已移出正式源码目录，不参与 Maven 编译，也不进入 jar。需要时：
@@ -184,7 +201,10 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
 - [实施计划](docs/superpowers/plans/2026-12-25-easytodo-evolution.md)
 - [v2.1 数据恢复设计](docs/superpowers/specs/2026-12-25-easytodo-v2.1-recovery-design.md)
 - [v2.1 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.1-recovery.md)
+- [v2.2 批量与标签设计](docs/superpowers/specs/2026-12-25-easytodo-v2.2-batch-tag-design.md)
+- [v2.2 实施计划](docs/superpowers/plans/2026-12-25-easytodo-v2.2-batch-tag.md)
 - [数据与备份中心截图](docs/screenshots/10_数据与备份.png)
+- [标签筛选截图](docs/screenshots/11_标签筛选.png) · [批量操作截图](docs/screenshots/12_批量操作.png)
 - `docs/screenshots/`：各视图运行截图
 - `docs/uml/uml_class_diagram.png`：v1 UML 类图（结构已扩展，类图仅作历史参考）
 
@@ -199,3 +219,8 @@ Windows 下 classpath 分隔符改为 `;`。`ClickCheck` 是原先的鼠标点�
   `pre-restore`/`pre-import` 快照可以再次恢复。
 - 备份列表逐份解析，备份很大或很多时打开“数据与备份”可能需要短暂等待；
   应用不自动清理旧备份。
+- 标签筛选一次只选一个标签，不支持“同时含 A 且 B”的多标签交集；
+- 批量选择只在当前列表的当前可见任务内有效，不跨筛选、搜索或重启保留；
+  暂不提供命名的可保存筛选视图。
+- 批量改截止时间使用一句话解析（没有图形日历选择器），也不支持批量改标题、备注、
+  子任务、分类或重复规则。

@@ -227,6 +227,38 @@ public class ScreenshotTool {
         edt(new Runnable() {
             @Override
             public void run() {
+                frame.switchToTodoViewForScreenshot();
+            }
+        });
+        Thread.sleep(350);
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.filterByTagForScreenshot("论文");
+            }
+        });
+        Thread.sleep(350);
+        capture(frame, outDir + "/11_标签筛选.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.filterByTagForScreenshot(null);
+                frame.enterBatchModeForScreenshot();
+            }
+        });
+        Thread.sleep(350);
+        capture(frame, outDir + "/12_批量操作.png");
+        edt(new Runnable() {
+            @Override
+            public void run() {
+                frame.exitBatchModeForScreenshot();
+            }
+        });
+        Thread.sleep(100);
+
+        edt(new Runnable() {
+            @Override
+            public void run() {
                 frame.dispose();
             }
         });

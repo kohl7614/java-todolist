@@ -12,5 +12,5 @@ if errorlevel 1 (
 )
 
 echo ==^> 构建成功，正在启动程序...
-java -jar target\easytodo-2.1.0.jar
+java -jar target\easytodo-2.2.0.jar
 pause
